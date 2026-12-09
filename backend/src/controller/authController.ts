@@ -11,6 +11,7 @@ export const registerUser = async (
   req: Request,
   res: Response,
 ) => {
+  
   const { name, email, password, avatar } = req.body;
 
   try {

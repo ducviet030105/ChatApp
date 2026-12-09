@@ -333,5 +333,36 @@ export function registerFriendEvents(io: SocketIOServer, socket: Socket) {
       });
     }
   });
+  socket.on("unfriend", async (data: { userId: string }) => {
+    try {
+      const target = data?.userId;
+      if (!target || target === me()) throw new Error("Invalid user");
+
+      const removed = await Friendship.findOneAndDelete({
+        status: "accepted",
+        $or: [
+          { requester: me(), recipient: target },
+          { requester: target, recipient: me() },
+        ],
+      });
+      if (!removed) throw new Error("Not friends");
+
+      io.to(`user:${me()}`).emit("friendStatusChanged", {
+        success: true,
+        data: { userId: target, status: "none" },
+      });
+      io.to(`user:${target}`).emit("friendStatusChanged", {
+        success: true,
+        data: { userId: me(), status: "none" },
+      });
+      socket.emit("unfriend", { success: true, data: { userId: target } });
+    } catch (error) {
+      console.log("unfriend error:", error);
+      socket.emit("unfriend", {
+        success: false,
+        message: "Không thể hủy kết bạn",
+      });
+    }
+  });
   return io;
 }

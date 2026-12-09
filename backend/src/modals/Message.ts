@@ -14,6 +14,7 @@ const messageSchema = new mongoose.Schema(
     },
     content: String,
     attachment: String,
+    deleted: { type: Boolean, default: false },
   },
   {
     timestamps: true,

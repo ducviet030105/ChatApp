@@ -4,7 +4,9 @@ import { generateToken } from "../utils/token.js";
 
 export function registerUserEvents(io: SocketIOServer, socket: Socket) {
   socket.on("testSocket", (data) => {
-    socket.emit("testSocket", { message: "realtime updates !!" });
+    socket.emit("testSocket", {
+      message: "Kết nối thời gian thực thành công!",
+    });
   });
 
   socket.on(
@@ -22,7 +24,7 @@ export function registerUserEvents(io: SocketIOServer, socket: Socket) {
         if (!updatedUser) {
           return socket.emit("updateProfile", {
             success: false,
-            message: "User not found",
+            message: "Không tìm thấy người dùng",
           });
         }
 
@@ -31,27 +33,31 @@ export function registerUserEvents(io: SocketIOServer, socket: Socket) {
         socket.emit("updateProfile", {
           success: true,
           data: { token: newToken },
-          message: "Profile updated successfully",
+          message: "Cập nhật thông tin cá nhân thành công",
         });
       } catch (error) {
-        console.log("updateProfile error:", error);
+        console.error("Lỗi khi cập nhật thông tin cá nhân:", error);
+
         socket.emit("updateProfile", {
           success: false,
-          message: "Failed to update profile",
+          message: "Không thể cập nhật thông tin cá nhân",
         });
       }
     },
   );
+
   socket.on("getContacts", async () => {
     try {
       const currentUserId = socket.data.userId;
+
       if (!currentUserId) {
         socket.emit("getContacts", {
           success: false,
-          message: "Unauthorized",
+          message: "Bạn chưa được xác thực",
         });
         return;
       }
+
       const users = await User.find(
         { _id: { $ne: currentUserId } },
         { password: 0 },
@@ -63,17 +69,20 @@ export function registerUserEvents(io: SocketIOServer, socket: Socket) {
         avatar: user.avatar || "",
         email: user.email,
       }));
+
       socket.emit("getContacts", {
         success: true,
         data: contacts,
       });
     } catch (error) {
-      console.log("getContacts error:", error);
+      console.error("Lỗi khi lấy danh sách liên hệ:", error);
+
       socket.emit("getContacts", {
         success: false,
-        message: "Failed to fetch contacts",
+        message: "Không thể tải danh sách liên hệ",
       });
     }
   });
+
   return io;
 }

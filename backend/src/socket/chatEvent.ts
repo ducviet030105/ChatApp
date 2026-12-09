@@ -4,7 +4,8 @@ import Message from "../modals/Message.js";
 
 export function registerChatEvents(io: SocketIOServer, socket: Socket) {
   socket.on("newConversation", async (data) => {
-    console.log("newConversation event:", data);
+    console.log("Sự kiện tạo cuộc trò chuyện mới:", data);
+
     try {
       if (data.type == "direct") {
         const existingConversation = await Conversation.findOne({
@@ -16,6 +17,7 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
             select: "name avatar email",
           })
           .lean();
+
         if (existingConversation) {
           socket.emit("newConversation", {
             success: true,
@@ -24,6 +26,7 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
           return;
         }
       }
+
       const conversation = await Conversation.create({
         type: data.type,
         participants: data.participants,
@@ -32,10 +35,12 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
         createdBy: socket.data.userId,
         admins: [],
       });
-      const connecttSockets = Array.from(io.sockets.sockets.values()).filter(
+
+      const connectedSockets = Array.from(io.sockets.sockets.values()).filter(
         (s) => data.participants.includes(s.data.userId),
       );
-      connecttSockets.forEach((participantSocket) => {
+
+      connectedSockets.forEach((participantSocket) => {
         participantSocket.join(conversation._id.toString());
       });
 
@@ -49,57 +54,64 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
         .lean();
 
       if (!populatedConversation) {
-        throw new Error("Failed to populate conversation");
+        throw new Error("Không thể lấy thông tin cuộc trò chuyện");
       }
+
       io.to(conversation._id.toString()).emit("newConversation", {
         success: true,
         data: { ...populatedConversation, isNew: true },
       });
     } catch (error) {
-      console.log("newConversation error: ", error);
+      console.error("Lỗi khi tạo cuộc trò chuyện:", error);
+
       socket.emit("newConversation", {
         success: false,
-        message: "Failed to create conversation",
+        message: "Không thể tạo cuộc trò chuyện",
       });
     }
   });
+
   socket.on("getConversations", async () => {
     try {
       const userId = socket.data.userId;
+
       if (!userId) {
         socket.emit("getConversations", {
           success: false,
-          message: "Unauthorized",
+          message: "Bạn chưa được xác thực",
         });
         return;
       }
+
       const conversations = await Conversation.find({
         participants: userId,
       })
         .sort({ updatedAt: -1 })
         .populate({
           path: "lastMessage",
-          select: "content senderId attachment createAt",
+          select: "content senderId attachment createAt deleted",
         })
         .populate({
           path: "participants",
           select: "name avatar email",
         })
         .lean();
+
       socket.emit("getConversations", {
         success: true,
         data: conversations,
       });
     } catch (error) {
-      console.log("getConversation error: ", error);
-      socket.emit("getConversation", {
+      console.error("Lỗi khi lấy danh sách cuộc trò chuyện:", error);
+
+      socket.emit("getConversations", {
         success: false,
-        message: "Failed to fetch versation",
+        message: "Không thể tải danh sách cuộc trò chuyện",
       });
     }
   });
+
   socket.on("newMessage", async (data) => {
-    console.log("newMessage", data);
     try {
       const message = await Message.create({
         conversationId: data.conversationId,
@@ -107,6 +119,7 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
         content: data.content,
         attachment: data.attachment,
       });
+
       io.to(data.conversationId).emit("newMessage", {
         success: true,
         data: {
@@ -122,22 +135,22 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
           conversationId: data.conversationId,
         },
       });
-
+      
       await Conversation.findByIdAndUpdate(data.conversationId, {
         lastMessage: message._id,
         updatedAt: new Date(),
       });
     } catch (error) {
-      console.log("newMessage error: ", error);
+      console.error("Lỗi khi gửi tin nhắn:", error);
+
       socket.emit("newMessage", {
         success: false,
-        message: "Failed to create message",
+        message: "Không thể gửi tin nhắn",
       });
     }
   });
 
   socket.on("getMessages", async (data: { conversationId: string }) => {
-    console.log("getMessages", data);
     try {
       const messages = await Message.find({
         conversationId: data.conversationId,
@@ -148,6 +161,7 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
           select: "name avatar",
         })
         .lean();
+
       const messageWithSender = messages.map((message) => {
         return {
           ...message,
@@ -159,15 +173,51 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
           },
         };
       });
+
       socket.emit("getMessages", {
         success: true,
         data: messageWithSender,
       });
     } catch (error) {
-      console.log("getMessages error: ", error);
+      console.error("Lỗi khi lấy danh sách tin nhắn:", error);
+
       socket.emit("getMessages", {
         success: false,
-        message: "Failed to fetch messages",
+        message: "Không thể tải danh sách tin nhắn",
+      });
+    }
+  });
+  socket.on("deleteMessage", async (data: { messageId: string }) => {
+    try {
+      const msg = await Message.findById(data?.messageId);
+      if (!msg) throw new Error("Not found");
+      if (msg.senderId.toString() !== socket.data.userId)
+        throw new Error("Forbidden");
+
+      msg.deleted = true;
+      msg.content = "";
+      msg.attachment = null;
+      await msg.save();
+
+      const conv = await Conversation.findById(msg.conversationId).select(
+        "participants",
+      );
+      const payload = {
+        success: true,
+        data: {
+          messageId: msg._id.toString(),
+          conversationId: msg.conversationId.toString(),
+        },
+      };
+      conv?.participants.forEach((p: any) => {
+        io.to(`user:${p.toString()}`).emit("messageDeleted", payload);
+      });
+      socket.emit("deleteMessage", payload);
+    } catch (error) {
+      console.log("deleteMessage error:", error);
+      socket.emit("deleteMessage", {
+        success: false,
+        message: "Không thể thu hồi tin nhắn",
       });
     }
   });
