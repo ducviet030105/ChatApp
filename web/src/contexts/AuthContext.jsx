@@ -1,9 +1,8 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -12,10 +11,9 @@ import {
 } from "@clerk/clerk-react";
 import * as authService from "../services/authService";
 import { decodeJwt } from "../lib/jwt";
+import { AuthContext } from "./authStore";
 
 const TOKEN_KEY = "tami_token";
-
-export const AuthContext = createContext(null);
 
 /** Chuẩn hoá user từ JWT backend TaMi -> shape thống nhất cho toàn app. */
 function normalizeJwtUser(u) {
@@ -51,30 +49,43 @@ function normalizeClerkUser(u) {
   };
 }
 
+/** Đọc token đã lưu; xoá luôn nếu đã hết hạn. */
+function readStoredToken() {
+  const stored = localStorage.getItem(TOKEN_KEY);
+  if (!stored) return null;
+  const decoded = decodeJwt(stored);
+  if (!decoded?.exp || decoded.exp * 1000 <= Date.now()) {
+    localStorage.removeItem(TOKEN_KEY);
+    return null;
+  }
+  return stored;
+}
+
 export function AuthProvider({ children }) {
   const clerk = useClerkAuth();
   const { user: clerkUser } = useClerkUser();
 
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
+  // Giữ tham chiếu Clerk mới nhất để effect không bị chạy lại mỗi lần render.
+  const clerkRef = useRef(clerk);
+  useEffect(() => {
+    clerkRef.current = clerk;
+  }, [clerk]);
+
+  const [token, setToken] = useState(readStoredToken);
   const [jwtUser, setJwtUser] = useState(() =>
     normalizeJwtUser(decodeJwt(localStorage.getItem(TOKEN_KEY))?.user),
   );
 
-  // Token hết hạn thì xoá khi mở app
-  useEffect(() => {
-    const stored = localStorage.getItem(TOKEN_KEY);
-    if (!stored) return;
-    const decoded = decodeJwt(stored);
-    if (!decoded?.exp || decoded.exp * 1000 <= Date.now()) {
-      localStorage.removeItem(TOKEN_KEY);
-      setToken(null);
-      setJwtUser(null);
-    }
-  }, []);
+  // Phiên Clerk (Google) đã đổi lấy JWT TaMi hay chưa (tránh gọi lặp lại)
+  const exchangedSessionRef = useRef(null);
+  const [exchanging, setExchanging] = useState(false);
+  const [authError, setAuthError] = useState("");
 
   const isJwtSignedIn = Boolean(token && jwtUser);
   const isClerkSignedIn = Boolean(clerk.isLoaded && clerk.isSignedIn);
-  const isSignedIn = isJwtSignedIn || isClerkSignedIn;
+
+  // Chỉ coi là đã đăng nhập khi có JWT TaMi (kể cả đăng nhập bằng Google).
+  const isSignedIn = isJwtSignedIn;
 
   // JWT có thể đọc đồng bộ, nên không cần chờ Clerk nếu đã có token.
   const isLoaded = Boolean(clerk.isLoaded) || isJwtSignedIn;
@@ -93,6 +104,57 @@ export function AuthProvider({ children }) {
     setToken(newToken);
     setJwtUser(normalizeJwtUser(decodeJwt(newToken)?.user));
   }, []);
+
+  // Sau khi đăng nhập Google qua Clerk -> đổi Clerk token lấy JWT của backend TaMi.
+  useEffect(() => {
+    if (!clerk.isLoaded || !clerk.isSignedIn || !clerk.sessionId) return;
+    if (isJwtSignedIn) return;
+    if (exchangedSessionRef.current === clerk.sessionId) return;
+
+    const sessionId = clerk.sessionId;
+    let cancelled = false;
+
+    setExchanging(true);
+    setAuthError("");
+
+    (async () => {
+      try {
+        const clerkToken = await clerkRef.current.getToken();
+        if (!clerkToken) {
+          throw new Error("Không lấy được phiên đăng nhập Google");
+        }
+        const data = await authService.clerkLogin(clerkToken);
+        if (!data?.token) {
+          throw new Error("Máy chủ không trả về token");
+        }
+        if (!cancelled) {
+          exchangedSessionRef.current = sessionId;
+          applyToken(data.token);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setAuthError(error?.message || "Đăng nhập bằng Google thất bại");
+          try {
+            await clerkRef.current.signOut();
+          } catch {
+            // bỏ qua lỗi signOut của Clerk
+          }
+        }
+      } finally {
+        if (!cancelled) setExchanging(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    clerk.isLoaded,
+    clerk.isSignedIn,
+    clerk.sessionId,
+    isJwtSignedIn,
+    applyToken,
+  ]);
 
   const updateToken = useCallback(
     (newToken) => {
@@ -126,6 +188,8 @@ export function AuthProvider({ children }) {
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setJwtUser(null);
+    setAuthError("");
+    exchangedSessionRef.current = null;
     if (clerk.isSignedIn) {
       try {
         await clerk.signOut();
@@ -135,11 +199,8 @@ export function AuthProvider({ children }) {
     }
   }, [clerk]);
 
-  const getToken = useCallback(async () => {
-    if (isJwtSignedIn) return token;
-    if (clerk.isSignedIn) return clerk.getToken();
-    return null;
-  }, [isJwtSignedIn, token, clerk]);
+  // Socket/HTTP của TaMi chỉ chấp nhận JWT backend, không dùng token Clerk.
+  const getToken = useCallback(async () => token || null, [token]);
 
   const value = useMemo(
     () => ({
@@ -150,6 +211,8 @@ export function AuthProvider({ children }) {
       authType,
       user,
       token,
+      authError,
+      exchanging,
       getToken,
       updateToken,
       signIn,
@@ -164,6 +227,8 @@ export function AuthProvider({ children }) {
       authType,
       user,
       token,
+      authError,
+      exchanging,
       getToken,
       updateToken,
       signIn,
@@ -173,10 +238,4 @@ export function AuthProvider({ children }) {
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within <AuthProvider>");
-  return ctx;
 }

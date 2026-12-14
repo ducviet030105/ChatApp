@@ -287,6 +287,7 @@ function HomePage() {
       </footer>
 
       <AuthModal
+        key={`${authOpen ? "open" : "closed"}-${authMode}`}
         open={authOpen}
         initialMode={authMode}
         onClose={() => setAuthOpen(false)}

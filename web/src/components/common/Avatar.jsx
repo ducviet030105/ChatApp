@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { UsersIcon } from "lucide-react";
 import { getInitials } from "../../lib/utils";
 
@@ -9,11 +9,8 @@ export default function Avatar({
   isGroup = false,
   className = "",
 }) {
-  const [broken, setBroken] = useState(false);
-
-  useEffect(() => {
-    setBroken(false);
-  }, [src]);
+  const [brokenSrc, setBrokenSrc] = useState("");
+  const broken = Boolean(src) && brokenSrc === src;
 
   const style = { width: size, height: size, minWidth: size };
 
@@ -23,7 +20,7 @@ export default function Avatar({
         src={src}
         alt={name || "avatar"}
         style={style}
-        onError={() => setBroken(true)}
+        onError={() => setBrokenSrc(src)}
         className={`rounded-full object-cover bg-base-300 ${className}`}
       />
     );

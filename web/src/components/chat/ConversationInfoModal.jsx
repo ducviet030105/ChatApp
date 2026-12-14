@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircleIcon,
+  ChevronDownIcon,
   CrownIcon,
   ImageIcon,
   Loader2Icon,
@@ -15,7 +16,7 @@ import Modal from "../common/Modal";
 import Avatar from "../common/Avatar";
 import AddMembersModal from "./AddMembersModal";
 import ImageLightbox from "../common/ImageLightbox";
-import { useChat } from "../../contexts/ChatContext";
+import { useChat } from "../../contexts/chatStore";
 import { idOf, SYSTEM_PREFIX } from "../../lib/utils";
 
 export default function ConversationInfoModal({
@@ -34,6 +35,7 @@ export default function ConversationInfoModal({
     fetchFriendStatus,
     sendFriendRequest,
     respondFriendRequest,
+    unfriend,
     createDirectConversation,
     removeMember,
     setAdmin,
@@ -48,16 +50,18 @@ export default function ConversationInfoModal({
   const [addOpen, setAddOpen] = useState(false);
   const [lightbox, setLightbox] = useState("");
   const [acting, setActing] = useState("");
+  const [friendMenuOpen, setFriendMenuOpen] = useState(false);
+  const [confirmUnfriend, setConfirmUnfriend] = useState(false);
+  const friendMenuRef = useRef(null);
 
   useEffect(() => {
-    if (!open || !conversationId) return;
+    if (!open || !conversationId) return undefined;
     let cancelled = false;
-    setLoading(true);
-    setError("");
     getConversationInfo(conversationId)
       .then((data) => {
         if (cancelled) return;
         setInfo(data);
+        setError("");
         setLoading(false);
       })
       .catch((err) => {
@@ -71,12 +75,25 @@ export default function ConversationInfoModal({
   }, [open, conversationId, conversationVersion, getConversationInfo]);
 
   useEffect(() => {
-    if (!open) return;
-    setTab("photos");
-    setLightbox("");
-    setAddOpen(false);
-    setActing("");
-  }, [open, conversationId]);
+    if (!friendMenuOpen) return undefined;
+
+    const onPointerDown = (event) => {
+      if (friendMenuRef.current?.contains(event.target)) return;
+      setFriendMenuOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setFriendMenuOpen(false);
+    };
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [friendMenuOpen]);
 
   const isGroup = info?.type === "group";
   const members = info?.participants || [];
@@ -130,6 +147,19 @@ export default function ConversationInfoModal({
       setError(err?.message || "Không thể mở hội thoại");
     } finally {
       setActing("");
+    }
+  };
+
+  const handleUnfriend = async () => {
+    if (!other) return;
+    // Đóng hộp thoại ngay; trạng thái bên dưới được cập nhật lạc quan.
+    setConfirmUnfriend(false);
+    setFriendMenuOpen(false);
+    setError("");
+    try {
+      await unfriend(other.id);
+    } catch (err) {
+      setError(err?.message || "Không thể hủy kết bạn");
     }
   };
 
@@ -262,6 +292,18 @@ export default function ConversationInfoModal({
               )}
               Rời nhóm
             </button>
+          ) : other && status === "friend" ? (
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setConfirmUnfriend(true);
+              }}
+              className="btn btn-error btn-outline btn-sm gap-1"
+            >
+              <UserMinusIcon className="w-4 h-4" />
+              Hủy kết bạn
+            </button>
           ) : null
         }
       >
@@ -307,9 +349,45 @@ export default function ConversationInfoModal({
             {!isGroup && (
               <div className="grid w-full grid-cols-2 gap-2">
                 {status === "friend" && (
-                  <span className="btn btn-success btn-sm pointer-events-none gap-1">
-                    <UserCheckIcon className="w-4 h-4" /> Bạn bè
-                  </span>
+                  <div ref={friendMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setFriendMenuOpen((prev) => !prev)}
+                      className="btn btn-success btn-sm w-full gap-1"
+                      aria-haspopup="menu"
+                      aria-expanded={friendMenuOpen}
+                      title="Tùy chọn bạn bè"
+                    >
+                      <UserCheckIcon className="w-4 h-4" />
+                      Bạn bè
+                      <ChevronDownIcon
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          friendMenuOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {friendMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute left-0 top-full z-30 mt-1 w-full min-w-max overflow-hidden rounded-xl border border-base-300 bg-base-100 shadow-xl"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setFriendMenuOpen(false);
+                            setError("");
+                            setConfirmUnfriend(true);
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-error transition hover:bg-error/10"
+                        >
+                          <UserMinusIcon className="w-4 h-4" />
+                          Hủy kết bạn
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
                 {status === "sent" && (
                   <span className="btn btn-ghost btn-sm pointer-events-none">
@@ -515,7 +593,50 @@ export default function ConversationInfoModal({
         )}
       </Modal>
 
+      <Modal
+        open={confirmUnfriend}
+        onClose={() => setConfirmUnfriend(false)}
+        title="Hủy kết bạn"
+        subtitle="Bạn và người này sẽ không thể nhắn tin cho nhau cho đến khi kết bạn lại."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmUnfriend(false)}
+              className="btn btn-ghost btn-sm"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={handleUnfriend}
+              className="btn btn-error btn-sm gap-1"
+            >
+              <UserMinusIcon className="w-4 h-4" />
+              Hủy kết bạn
+            </button>
+          </>
+        }
+      >
+        <div className="flex items-center gap-3 rounded-2xl border border-white/5 bg-base-200/50 p-3">
+          <Avatar src={other?.avatar} name={other?.name} size={48} />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">
+              {other?.name || "Người dùng"}
+            </p>
+            <p className="truncate text-xs text-base-content/50">
+              {other?.email}
+            </p>
+          </div>
+        </div>
+        <p className="mt-3 text-sm text-base-content/70">
+          Bạn có chắc chắn muốn hủy kết bạn với{" "}
+          <strong>{other?.name || "người này"}</strong>?
+        </p>
+      </Modal>
+
       <AddMembersModal
+        key={addOpen ? `add-${conversationId}` : "add-closed"}
         open={addOpen}
         conversationId={conversationId}
         existingIds={members.map((m) => m.id)}

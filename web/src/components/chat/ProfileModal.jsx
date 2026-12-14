@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircleIcon,
   CameraIcon,
@@ -8,38 +8,28 @@ import {
 } from "lucide-react";
 import Modal from "../common/Modal";
 import Avatar from "../common/Avatar";
-import { useAuth } from "../../contexts/AuthContext";
-import { useChat } from "../../contexts/ChatContext";
+import { useAuth } from "../../contexts/authStore";
+import { useChat } from "../../contexts/chatStore";
 import { uploadToCloudinary } from "../../lib/cloudinary";
 
 export default function ProfileModal({ open, onClose }) {
   const { user, signOut } = useAuth();
   const { updateProfile } = useChat();
 
-  const [name, setName] = useState("");
+  const [name, setName] = useState(user?.name || "");
   const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!open) return;
-    setName(user?.name || "");
-    setFile(null);
-    setPreview("");
-    setError("");
-    setSaving(false);
-  }, [open, user]);
+  const preview = useMemo(() => {
+    if (!file) return "";
+    return URL.createObjectURL(file);
+  }, [file]);
 
   useEffect(() => {
-    if (!file) {
-      setPreview("");
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+    if (!preview) return undefined;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
 
   const handleSave = async (e) => {
     e?.preventDefault?.();

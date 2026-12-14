@@ -11,6 +11,7 @@ export default function ConversationItem({
   conversation,
   meId,
   active,
+  unread = 0,
   onClick,
 }) {
   const isDirect = conversation.type === "direct";
@@ -26,14 +27,15 @@ export default function ConversationItem({
   const avatar = isDirect ? other?.avatar : conversation.avatar;
   const last = conversation.lastMessage;
 
-  const preview =
-    systemText(last?.content) ||
-    last?.content?.trim() ||
-    (last?.attachment
-      ? isImageUrl(last.attachment)
-        ? "Đã gửi một ảnh"
-        : "Đã gửi một tệp"
-      : "Chưa có tin nhắn");
+  const preview = last?.deleted
+    ? "Tin nhắn đã được thu hồi"
+    : systemText(last?.content) ||
+      last?.content?.trim() ||
+      (last?.attachment
+        ? isImageUrl(last.attachment)
+          ? "Đã gửi một ảnh"
+          : "Đã gửi một tệp"
+        : "Chưa có tin nhắn");
 
   return (
     <button
@@ -79,7 +81,20 @@ export default function ConversationItem({
             ) : (
               <FileTextIcon className="w-3 h-3 shrink-0" />
             ))}
-          <span className="truncate">{preview}</span>
+          <span
+            className={`truncate flex-1 ${
+              unread > 0
+                ? "font-semibold text-base-content/85"
+                : ""
+            }`}
+          >
+            {preview}
+          </span>
+          {unread > 0 && (
+            <span className="badge badge-primary badge-xs shrink-0 font-semibold">
+              {unread > 99 ? "99+" : unread}
+            </span>
+          )}
         </div>
       </div>
     </button>
