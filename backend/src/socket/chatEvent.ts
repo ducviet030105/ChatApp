@@ -1,16 +1,42 @@
 import type { Socket, Server as SocketIOServer } from "socket.io";
 import Conversation from "../modals/Conversation.js";
 import Message from "../modals/Message.js";
+import User from "../modals/User.js";
+import { PERMISSIONS } from "../rbac/permissions.js";
+import { authorizeConversation } from "../rbac/rbacService.js";
+import { ForbiddenError } from "../rbac/errors.js";
+import { areFriends } from "./friendEvent.js";
 
 export function registerChatEvents(io: SocketIOServer, socket: Socket) {
   socket.on("newConversation", async (data) => {
     console.log("Sự kiện tạo cuộc trò chuyện mới:", data);
 
     try {
+      const creator = socket.data.userId as string;
+      if (data?.type !== "direct" && data?.type !== "group") {
+        throw new Error("Invalid conversation type");
+      }
+      // Người tạo luôn là thành viên; không tin hoàn toàn danh sách client gửi lên.
+      const participants: string[] = Array.from(
+        new Set([creator, ...(data.participants || []).map(String)]),
+      );
+      if (data.type === "direct" && participants.length !== 2) {
+        throw new ForbiddenError("Direct conversation needs exactly 2 users");
+      }
+      if (data.type === "group") {
+        if (participants.length < 2) throw new Error("Group needs members");
+        // Giống addMembers: chỉ được kéo BẠN BÈ vào nhóm.
+        const others = participants.filter((id) => id !== creator);
+        const ok = await Promise.all(others.map((id) => areFriends(creator, id)));
+        if (ok.some((v) => !v)) {
+          throw new ForbiddenError("Chỉ có thể thêm bạn bè vào nhóm");
+        }
+      }
+
       if (data.type == "direct") {
         const existingConversation = await Conversation.findOne({
           type: "direct",
-          participants: { $all: data.participants, $size: 2 },
+          participants: { $all: participants, $size: 2 },
         })
           .populate({
             path: "participants",
@@ -27,17 +53,18 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
         }
       }
 
+      // createdBy = người tạo -> role Leader trong nhóm (xem rbacCore.resolveConversationRole)
       const conversation = await Conversation.create({
         type: data.type,
-        participants: data.participants,
+        participants,
         name: data.name || "",
         avatar: data.avatar || "",
-        createdBy: socket.data.userId,
+        createdBy: creator,
         admins: [],
       });
 
       const connectedSockets = Array.from(io.sockets.sockets.values()).filter(
-        (s) => data.participants.includes(s.data.userId),
+        (s) => participants.includes(s.data.userId),
       );
 
       connectedSockets.forEach((participantSocket) => {
@@ -66,7 +93,10 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
 
       socket.emit("newConversation", {
         success: false,
-        message: "Không thể tạo cuộc trò chuyện",
+        message:
+          error instanceof ForbiddenError
+            ? error.message
+            : "Không thể tạo cuộc trò chuyện",
       });
     }
   });
@@ -113,9 +143,21 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
 
   socket.on("newMessage", async (data) => {
     try {
+      // Người gửi LUÔN lấy từ token đã xác thực, không tin data.sender từ client
+      // (tránh giả mạo người gửi), và phải có quyền message.send trong cuộc trò chuyện.
+      const senderId = socket.data.userId as string;
+      await authorizeConversation(
+        data.conversationId,
+        senderId,
+        PERMISSIONS.MESSAGE_SEND,
+      );
+      const senderDoc: any = await User.findById(senderId)
+        .select("name avatar")
+        .lean();
+
       const message = await Message.create({
         conversationId: data.conversationId,
-        senderId: data.sender.id,
+        senderId,
         content: data.content,
         attachment: data.attachment,
       });
@@ -126,16 +168,16 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
           id: message._id,
           content: data.content,
           sender: {
-            id: data.sender.id,
-            name: data.sender.name,
-            avatar: data.sender.avatar,
+            id: senderId,
+            name: senderDoc?.name ?? socket.data.name,
+            avatar: senderDoc?.avatar ?? socket.data.avatar,
           },
           attachment: data.attachment,
           createdAt: new Date().toISOString(),
           conversationId: data.conversationId,
         },
       });
-      
+
       await Conversation.findByIdAndUpdate(data.conversationId, {
         lastMessage: message._id,
         updatedAt: new Date(),
@@ -152,6 +194,11 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
 
   socket.on("getMessages", async (data: { conversationId: string }) => {
     try {
+      await authorizeConversation(
+        data.conversationId,
+        socket.data.userId,
+        PERMISSIONS.MESSAGE_READ,
+      );
       const messages = await Message.find({
         conversationId: data.conversationId,
       })
@@ -191,8 +238,15 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
     try {
       const msg = await Message.findById(data?.messageId);
       if (!msg) throw new Error("Not found");
+      // RBAC: còn là thành viên & có quyền thu hồi tin của mình ...
+      await authorizeConversation(
+        msg.conversationId.toString(),
+        socket.data.userId,
+        PERMISSIONS.MESSAGE_DELETE_OWN,
+      );
+      // ... + kiểm tra mức bản ghi (row-level): chỉ thu hồi tin do CHÍNH MÌNH gửi.
       if (msg.senderId.toString() !== socket.data.userId)
-        throw new Error("Forbidden");
+        throw new ForbiddenError();
 
       msg.deleted = true;
       msg.content = "";

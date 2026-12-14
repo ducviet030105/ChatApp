@@ -56,6 +56,11 @@ export function initializeSocket(server: any): SocketIOServer {
     registerFriendEvents(io, socket);
     registerGroupEvents(io, socket);
 
+    // Phòng riêng của user: các handler dùng `user:<id>` để gửi sự kiện cá nhân và
+    // để cưỡng chế rời phòng chat khi bị xoá khỏi nhóm (socketsLeave). Trước đây
+    // không socket nào join phòng này nên người bị xoá vẫn nhận được tin realtime.
+    socket.join(`user:${userId}`);
+
     try {
       const conversations = await Conversation.find({
         participants: userId,
