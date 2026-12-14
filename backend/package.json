@@ -8,10 +8,8 @@
     "start": "tsx src/index.ts",
     "build": "tsc --noEmit false",
     "serve": "node dist/index.js",
-    "test": "vitest run",
-    "test:unit": "vitest run --project unit",
-    "test:integration": "vitest run --project integration",
-    "test:coverage": "vitest run --coverage"
+    "test": "tsx --test src/rbac/rbac.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",

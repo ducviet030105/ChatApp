@@ -1,0 +1,897 @@
+diff --git a/backend/RBAC.md b/backend/RBAC.md
+new file mode 100644
+index 0000000..bfba14c
+--- /dev/null
++++ b/backend/RBAC.md
+@@ -0,0 +1,62 @@
++# Phân quyền RBAC cho ChatApp (backend)
++
++Áp dụng tài liệu "Hướng dẫn phân quyền RBAC" vào backend Node/Express + Socket.IO + MongoDB.
++Tài liệu gốc viết cho ASP.NET Core nên khái niệm được chuyển sang stack này như sau.
++
++## Ánh xạ từ tài liệu sang code
++
++| Tài liệu | Trong repo |
++|---|---|
++| User / Role / Permission (mục 2) | `User`, `modals/Role.ts`, `modals/Permission.ts` |
++| Bảng RolePermissions (mục 3) | mảng `permissions` nhúng trong `Role` (MongoDB không cần bảng trung gian) |
++| Bảng UserRoles (mục 3) | suy ra từ dữ liệu có sẵn của `Conversation`: `createdBy` = Leader, `admins` = Admin, còn lại trong `participants` = Member (không cần migrate) |
++| Role theo ngữ cảnh / tenant (mục 6.3) | mỗi cuộc trò chuyện là một "tenant": cùng một user có thể là Leader ở nhóm A, Member ở nhóm B |
++| Role phân cấp (mục 6.1) | `Leader -> Admin -> Member` qua trường `parent` |
++| Permission động từ DB (mục 4.4, 6.2) | `rbacService.authorizeConversation` đọc Role từ DB (cache 30s) |
++| Seed dữ liệu (mục 5.2) | `seedRbac()` chạy khi server khởi động |
++| Row-level security (mục 5.3) | `deleteMessage` chỉ cho xoá tin của mình; `removeMember` dùng so sánh cấp bậc |
++| Kiểm tra ở SERVER (mục 7.1) | mọi handler socket gọi `authorizeConversation(...)` |
++| Test cho cả "được" và "bị từ chối" (mục 7.1) | `src/rbac/rbac.test.ts` (`npm test`) |
++
++Role KHÔNG nhúng vào JWT (khác mục 4.2): role gắn với từng nhóm và đổi liên tục (thêm admin, bị xoá khỏi nhóm), nhúng vào token 30 ngày sẽ bị cũ. Vì vậy quyền được tra lại mỗi lần, như Custom Authorization Handler ở mục 4.4.
++
++## Ma trận quyền mặc định
++
++| Permission | Member | Admin | Leader |
++|---|:-:|:-:|:-:|
++| `conversation.view`, `message.read`, `message.send`, `message.delete_own`, `group.leave` | ✓ | ✓ | ✓ |
++| `member.add`, `member.remove` (chỉ người cấp thấp hơn) | | ✓ | ✓ |
++| `member.set_admin` | | | ✓ |
++
++Chat 1-1: hai người đều là Member (người tạo không phải Leader).
++
++## Cấu trúc
++
++- `src/rbac/permissions.ts`: danh mục quyền + role mặc định (nguồn duy nhất của mã quyền)
++- `src/rbac/rbacCore.ts`: logic thuần (quyền hiệu lực, cấp bậc, xác định role), dễ test
++- `src/rbac/rbacService.ts`: seed, cache, `authorizeConversation(conversationId, userId, permission)`
++- `src/rbac/errors.ts`: `ForbiddenError`, `NotFoundError`
++
++Dùng trong handler mới:
++
++```ts
++const auth = await authorizeConversation(data.conversationId, me(), PERMISSIONS.MEMBER_ADD);
++if (!auth.outranks(targetId)) throw new ForbiddenError(); // nếu cần so cấp bậc
++```
++
++## Đổi quyền không cần sửa code
++
++Sửa trực tiếp document trong collection `roles` (ví dụ bỏ `message.send` khỏi `Member` để khoá chat). Có hiệu lực sau tối đa 30 giây (hoặc khởi động lại server).
++`seedRbac()` chỉ TẠO role khi chưa có, nên không ghi đè chỉnh sửa của bạn. Khi thêm permission mới vào code, nhớ thêm mã đó vào role tương ứng trong DB.
++
++## Lỗ hổng phân quyền đã vá kèm theo
++
++1. `getMessages`: trước đây ai cũng đọc được tin nhắn của bất kỳ cuộc trò chuyện nào nếu biết `conversationId`.
++2. `newMessage`: trước đây tin cậy `data.sender.id` từ client (giả mạo người gửi) và không kiểm tra có phải thành viên không.
++3. `deleteMessage`: giờ còn yêu cầu còn là thành viên.
++4. `newConversation`: người tạo luôn nằm trong `participants`, chat 1-1 đúng 2 người, nhóm chỉ kéo được bạn bè (khớp với `addMembers`).
++5. Socket chưa từng join phòng `user:<id>`, nên `socketsLeave` khi bị xoá khỏi nhóm không có tác dụng và người bị xoá vẫn nhận tin realtime. Đã thêm `socket.join("user:<id>")` trong `socket.ts`.
++
++## Thay đổi cho client
++
++Không bắt buộc. `getConversationInfo` trả thêm `myRole` và `myPermissions` để UI ẩn/hiện nút theo quyền (chỉ để tiện dùng; server vẫn kiểm lại).
+diff --git a/backend/package.json b/backend/package.json
+index 0400c71..b6ef2d4 100644
+--- a/backend/package.json
++++ b/backend/package.json
+@@ -7,7 +7,9 @@
+     "dev": "nodemon --watch src --ext ts --exec tsx src/index.ts",
+     "start": "tsx src/index.ts",
+     "build": "tsc --noEmit false",
+-    "serve": "node dist/index.js"
++    "serve": "node dist/index.js",
++    "test": "tsx --test src/rbac/rbac.test.ts",
++    "typecheck": "tsc --noEmit"
+   },
+   "keywords": [],
+   "author": "",
+diff --git a/backend/src/index.ts b/backend/src/index.ts
+index 20a18c0..a659bb2 100644
+--- a/backend/src/index.ts
++++ b/backend/src/index.ts
+@@ -5,6 +5,7 @@ import dotenv from "dotenv";
+ import connectDB from "./config/db.js";
+ import authRoutes from "./routes/authRoutes.js";
+ import { initializeSocket } from "./socket/socket.js";
++import { seedRbac } from "./rbac/rbacService.js";
+ dotenv.config();
+ 
+ const app = express();
+@@ -19,8 +20,10 @@ const server = http.createServer(app);
+ initializeSocket(server);
+ 
+ connectDB()
+-  .then(() => {
++  .then(async () => {
+     console.log("Database Connected");
++    await seedRbac();
++    console.log("RBAC seeded");
+     server.listen(PORT, () => {
+       console.log("Server is running on port", PORT);
+     });
+diff --git a/backend/src/modals/Permission.ts b/backend/src/modals/Permission.ts
+new file mode 100644
+index 0000000..d25102b
+--- /dev/null
++++ b/backend/src/modals/Permission.ts
+@@ -0,0 +1,9 @@
++import { Schema, model } from "mongoose";
++
++// Bảng Permissions (tài liệu RBAC mục 3.1): danh mục quyền, mã dạng "tainguyen.hanhdong".
++const PermissionSchema = new Schema({
++  code: { type: String, required: true, unique: true, trim: true },
++  description: { type: String, default: "" },
++});
++
++export default model("Permission", PermissionSchema);
+diff --git a/backend/src/modals/Role.ts b/backend/src/modals/Role.ts
+new file mode 100644
+index 0000000..c539e0b
+--- /dev/null
++++ b/backend/src/modals/Role.ts
+@@ -0,0 +1,14 @@
++import { Schema, model } from "mongoose";
++
++// Bảng Roles + RolePermissions (mục 3.1). Trong MongoDB, quan hệ nhiều-nhiều
++// Role <-> Permission được nhúng thành mảng `permissions` (mã quyền) ngay trong Role.
++// `parent` = role cha để kế thừa quyền (Hierarchical RBAC, mục 6.1).
++// Sửa document này trong DB là đổi quyền được ngay, KHÔNG cần sửa code / build lại (mục 4.4).
++const RoleSchema = new Schema({
++  name: { type: String, required: true, unique: true, trim: true },
++  description: { type: String, default: "" },
++  parent: { type: String, default: null },
++  permissions: [{ type: String }],
++});
++
++export default model("Role", RoleSchema);
+diff --git a/backend/src/rbac/errors.ts b/backend/src/rbac/errors.ts
+new file mode 100644
+index 0000000..eda8a8f
+--- /dev/null
++++ b/backend/src/rbac/errors.ts
+@@ -0,0 +1,15 @@
++export class ForbiddenError extends Error {
++  readonly code = "FORBIDDEN";
++  constructor(message = "Bạn không có quyền thực hiện thao tác này") {
++    super(message);
++    this.name = "ForbiddenError";
++  }
++}
++
++export class NotFoundError extends Error {
++  readonly code = "NOT_FOUND";
++  constructor(message = "Không tìm thấy") {
++    super(message);
++    this.name = "NotFoundError";
++  }
++}
+diff --git a/backend/src/rbac/permissions.ts b/backend/src/rbac/permissions.ts
+new file mode 100644
+index 0000000..5e83604
+--- /dev/null
++++ b/backend/src/rbac/permissions.ts
+@@ -0,0 +1,72 @@
++/**
++ * Danh mục Permission (quy ước "tainguyen.hanhdong" theo tài liệu RBAC, mục 3.3).
++ * Đây là NGUỒN DUY NHẤT của các mã quyền: code không được gõ chuỗi quyền rải rác.
++ */
++export const PERMISSIONS = {
++  CONVERSATION_VIEW: "conversation.view",
++  MESSAGE_READ: "message.read",
++  MESSAGE_SEND: "message.send",
++  MESSAGE_DELETE_OWN: "message.delete_own",
++  MEMBER_ADD: "member.add",
++  MEMBER_REMOVE: "member.remove",
++  MEMBER_SET_ADMIN: "member.set_admin",
++  GROUP_LEAVE: "group.leave",
++} as const;
++
++export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
++
++export const PERMISSION_DESCRIPTIONS: Record<PermissionCode, string> = {
++  "conversation.view": "Xem thông tin cuộc trò chuyện / nhóm",
++  "message.read": "Đọc tin nhắn trong cuộc trò chuyện",
++  "message.send": "Gửi tin nhắn",
++  "message.delete_own": "Thu hồi tin nhắn của chính mình",
++  "member.add": "Thêm thành viên vào nhóm",
++  "member.remove": "Xoá thành viên khỏi nhóm (chỉ người có cấp thấp hơn)",
++  "member.set_admin": "Cấp / thu hồi quyền phó nhóm (admin)",
++  "group.leave": "Rời nhóm",
++};
++
++export const ROLE_NAMES = {
++  MEMBER: "Member",
++  ADMIN: "Admin",
++  LEADER: "Leader",
++} as const;
++
++export type RoleName = (typeof ROLE_NAMES)[keyof typeof ROLE_NAMES];
++
++export interface RoleSeed {
++  name: string;
++  description: string;
++  /** Role cha: kế thừa toàn bộ quyền (Hierarchical RBAC, mục 6.1) */
++  parent: string | null;
++  /** Quyền gán TRỰC TIẾP cho role (chưa tính quyền kế thừa) */
++  permissions: PermissionCode[];
++}
++
++/** Role mặc định. Leader -> Admin -> Member (kế thừa dần). */
++export const DEFAULT_ROLES: RoleSeed[] = [
++  {
++    name: ROLE_NAMES.MEMBER,
++    description: "Thành viên: chat bình thường",
++    parent: null,
++    permissions: [
++      PERMISSIONS.CONVERSATION_VIEW,
++      PERMISSIONS.MESSAGE_READ,
++      PERMISSIONS.MESSAGE_SEND,
++      PERMISSIONS.MESSAGE_DELETE_OWN,
++      PERMISSIONS.GROUP_LEAVE,
++    ],
++  },
++  {
++    name: ROLE_NAMES.ADMIN,
++    description: "Phó nhóm: thêm / xoá thành viên",
++    parent: ROLE_NAMES.MEMBER,
++    permissions: [PERMISSIONS.MEMBER_ADD, PERMISSIONS.MEMBER_REMOVE],
++  },
++  {
++    name: ROLE_NAMES.LEADER,
++    description: "Trưởng nhóm: toàn quyền, được phân quyền admin",
++    parent: ROLE_NAMES.ADMIN,
++    permissions: [PERMISSIONS.MEMBER_SET_ADMIN],
++  },
++];
+diff --git a/backend/src/rbac/rbac.test.ts b/backend/src/rbac/rbac.test.ts
+new file mode 100644
+index 0000000..8f8e1b1
+--- /dev/null
++++ b/backend/src/rbac/rbac.test.ts
+@@ -0,0 +1,78 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import {
++  buildRoleTable,
++  effectivePermissions,
++  resolveConversationRole,
++  roleRank,
++} from "./rbacCore.js";
++import { DEFAULT_ROLES, PERMISSIONS } from "./permissions.js";
++
++const table = buildRoleTable(DEFAULT_ROLES);
++const can = (role: string, p: string) => effectivePermissions(table, role).has(p);
++
++// Nhóm: leader=L, admin=A, member=M, người ngoài=X
++const group = {
++  type: "group" as const,
++  participants: ["L", "A", "M"],
++  createdBy: "L",
++  admins: ["A"],
++};
++const direct = { type: "direct" as const, participants: ["L", "M"], createdBy: "L", admins: [] };
++
++test("xác định role theo ngữ cảnh cuộc trò chuyện", () => {
++  assert.equal(resolveConversationRole(group, "L"), "Leader");
++  assert.equal(resolveConversationRole(group, "A"), "Admin");
++  assert.equal(resolveConversationRole(group, "M"), "Member");
++  assert.equal(resolveConversationRole(group, "X"), null); // không phải thành viên
++  // chat 1-1: người tạo KHÔNG phải Leader
++  assert.equal(resolveConversationRole(direct, "L"), "Member");
++});
++
++test("Member: chat được nhưng không quản lý nhóm", () => {
++  assert.ok(can("Member", PERMISSIONS.MESSAGE_SEND));
++  assert.ok(can("Member", PERMISSIONS.MESSAGE_READ));
++  assert.ok(can("Member", PERMISSIONS.GROUP_LEAVE));
++  assert.ok(!can("Member", PERMISSIONS.MEMBER_ADD));
++  assert.ok(!can("Member", PERMISSIONS.MEMBER_REMOVE));
++  assert.ok(!can("Member", PERMISSIONS.MEMBER_SET_ADMIN));
++});
++
++test("Admin kế thừa Member, thêm quyền thêm/xoá thành viên, KHÔNG được phân quyền", () => {
++  assert.ok(can("Admin", PERMISSIONS.MESSAGE_SEND)); // kế thừa
++  assert.ok(can("Admin", PERMISSIONS.MEMBER_ADD));
++  assert.ok(can("Admin", PERMISSIONS.MEMBER_REMOVE));
++  assert.ok(!can("Admin", PERMISSIONS.MEMBER_SET_ADMIN));
++});
++
++test("Leader có toàn bộ quyền", () => {
++  for (const p of Object.values(PERMISSIONS)) assert.ok(can("Leader", p), p);
++});
++
++test("người ngoài nhóm / role lạ không có quyền nào", () => {
++  assert.equal(effectivePermissions(table, "Hacker").size, 0);
++});
++
++test("cấp bậc: Leader > Admin > Member, chặn xoá ngang cấp / cấp trên", () => {
++  const r = (n: string | null) => roleRank(table, n);
++  assert.ok(r("Leader") > r("Admin"));
++  assert.ok(r("Admin") > r("Member"));
++  assert.ok(r("Member") > r(null)); // người ngoài thấp nhất
++  assert.ok(!(r("Admin") > r("Admin"))); // admin không xoá được admin
++  assert.ok(!(r("Leader") > r("Leader")));
++});
++
++test("sửa quyền role trong DB có hiệu lực ngay (không cần đổi code)", () => {
++  const custom = buildRoleTable([
++    { name: "Member", parent: null, permissions: ["message.read"] }, // bỏ message.send
++  ]);
++  assert.ok(!effectivePermissions(custom, "Member").has("message.send"));
++});
++
++test("role cha trỏ vòng tròn không gây treo", () => {
++  const loop = buildRoleTable([
++    { name: "A", parent: "B", permissions: ["x"] },
++    { name: "B", parent: "A", permissions: ["y"] },
++  ]);
++  assert.deepEqual([...effectivePermissions(loop, "A")].sort(), ["x", "y"]);
++});
+diff --git a/backend/src/rbac/rbacCore.ts b/backend/src/rbac/rbacCore.ts
+new file mode 100644
+index 0000000..a2f50ab
+--- /dev/null
++++ b/backend/src/rbac/rbacCore.ts
+@@ -0,0 +1,74 @@
++/**
++ * Lõi RBAC thuần (không phụ thuộc DB) -> dễ viết unit test.
++ * Gồm: tính quyền hiệu lực có kế thừa role, xác định role của user trong 1 cuộc trò chuyện,
++ * và so sánh cấp bậc.
++ */
++
++export interface RoleDef {
++  name: string;
++  parent: string | null;
++  permissions: string[];
++}
++
++export type RoleTable = Map<string, RoleDef>;
++
++export function buildRoleTable(roles: RoleDef[]): RoleTable {
++  return new Map(roles.map((r) => [r.name, r]));
++}
++
++/** Chuỗi role từ thấp đến cao tính theo cha: [role, parent, grandparent...] (chống vòng lặp). */
++function ancestry(table: RoleTable, roleName: string): RoleDef[] {
++  const chain: RoleDef[] = [];
++  const seen = new Set<string>();
++  let cur = table.get(roleName);
++  while (cur && !seen.has(cur.name)) {
++    seen.add(cur.name);
++    chain.push(cur);
++    cur = cur.parent ? table.get(cur.parent) : undefined;
++  }
++  return chain;
++}
++
++/** Quyền hiệu lực = quyền của role + quyền của mọi role cha. */
++export function effectivePermissions(
++  table: RoleTable,
++  roleName: string,
++): Set<string> {
++  const out = new Set<string>();
++  for (const r of ancestry(table, roleName)) r.permissions.forEach((p) => out.add(p));
++  return out;
++}
++
++/** Cấp bậc = số role cha mà nó kế thừa (Member 0, Admin 1, Leader 2). Role lạ = -1. */
++export function roleRank(table: RoleTable, roleName: string | null): number {
++  if (!roleName || !table.has(roleName)) return -1;
++  return ancestry(table, roleName).length - 1;
++}
++
++export interface ConversationLike {
++  type: "direct" | "group";
++  participants: unknown[];
++  createdBy?: unknown;
++  admins?: unknown[];
++}
++
++const idOf = (v: any): string | undefined => (v?._id ?? v)?.toString();
++
++/**
++ * Xác định role của user TRONG cuộc trò chuyện (role theo ngữ cảnh, giống
++ * "role theo tenant" ở mục 6.3). Không phải thành viên -> null (không có quyền gì).
++ * Dữ liệu gán role chính là createdBy / admins / participants có sẵn, nên
++ * không cần migrate dữ liệu.
++ */
++export function resolveConversationRole(
++  conv: ConversationLike,
++  userId: string,
++): string | null {
++  const isMember = (conv.participants || []).some((p) => idOf(p) === userId);
++  if (!isMember) return null;
++  if (conv.type === "group") {
++    if (idOf(conv.createdBy) === userId) return "Leader";
++    if ((conv.admins || []).some((a) => idOf(a) === userId)) return "Admin";
++  }
++  return "Member";
++}
+diff --git a/backend/src/rbac/rbacService.ts b/backend/src/rbac/rbacService.ts
+new file mode 100644
+index 0000000..d295ec7
+--- /dev/null
++++ b/backend/src/rbac/rbacService.ts
+@@ -0,0 +1,127 @@
++import { Types } from "mongoose";
++import Conversation from "../modals/Conversation.js";
++import Permission from "../modals/Permission.js";
++import Role from "../modals/Role.js";
++import {
++  DEFAULT_ROLES,
++  PERMISSION_DESCRIPTIONS,
++  type PermissionCode,
++} from "./permissions.js";
++import {
++  buildRoleTable,
++  effectivePermissions,
++  resolveConversationRole,
++  roleRank,
++  type RoleDef,
++  type RoleTable,
++} from "./rbacCore.js";
++import { ForbiddenError, NotFoundError } from "./errors.js";
++
++/* ----------------------------- Seed dữ liệu ----------------------------- */
++
++/**
++ * Seed Permission + Role mặc định (mục 5.2), idempotent -> gọi mỗi lần khởi động server.
++ * - Permission: upsert theo code.
++ * - Role: chỉ tạo khi CHƯA có ($setOnInsert) để không ghi đè phần quyền đã chỉnh trong DB.
++ */
++export async function seedRbac(): Promise<void> {
++  await Permission.bulkWrite(
++    Object.entries(PERMISSION_DESCRIPTIONS).map(([code, description]) => ({
++      updateOne: {
++        filter: { code },
++        update: { $set: { description } },
++        upsert: true,
++      },
++    })),
++  );
++  await Role.bulkWrite(
++    DEFAULT_ROLES.map((r) => ({
++      updateOne: {
++        filter: { name: r.name },
++        update: {
++          $setOnInsert: {
++            description: r.description,
++            parent: r.parent,
++            permissions: r.permissions,
++          },
++        },
++        upsert: true,
++      },
++    })),
++  );
++  invalidateRbacCache();
++}
++
++/* ------------------------------- Cache role ------------------------------ */
++
++const CACHE_TTL_MS = 30_000;
++let cache: { table: RoleTable; at: number } | null = null;
++
++export function invalidateRbacCache() {
++  cache = null;
++}
++
++async function getRoleTable(): Promise<RoleTable> {
++  if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.table;
++  const roles = await Role.find().lean();
++  const defs: RoleDef[] = roles.map((r: any) => ({
++    name: r.name,
++    parent: r.parent ?? null,
++    permissions: r.permissions ?? [],
++  }));
++  // DB trống (chưa seed) -> dùng mặc định trong code để không khoá toàn bộ hệ thống.
++  const table = buildRoleTable(defs.length ? defs : DEFAULT_ROLES);
++  cache = { table, at: Date.now() };
++  return table;
++}
++
++/* ------------------------------ API kiểm quyền --------------------------- */
++
++export interface AuthContext {
++  /** Cuộc trò chuyện đã nạp (lean) */
++  conv: any;
++  /** Role của user trong cuộc trò chuyện này */
++  role: string;
++  permissions: Set<string>;
++  can: (permission: PermissionCode) => boolean;
++  /** Role của actor có CAO HƠN role của user `targetId` trong cùng cuộc trò chuyện không */
++  outranks: (targetId: string) => boolean;
++  roleOf: (userId: string) => string | null;
++}
++
++/**
++ * "Policy handler" của hệ thống: nạp cuộc trò chuyện, xác định role của user,
++ * và (nếu truyền `permission`) bắt buộc role đó có quyền tương ứng.
++ * Ném ForbiddenError / NotFoundError nếu không đạt. Luôn kiểm ở SERVER.
++ */
++export async function authorizeConversation(
++  conversationId: string,
++  userId: string,
++  permission?: PermissionCode,
++): Promise<AuthContext> {
++  if (!conversationId || !Types.ObjectId.isValid(conversationId)) {
++    throw new NotFoundError("Conversation not found");
++  }
++  const conv: any = await Conversation.findById(conversationId).lean();
++  if (!conv) throw new NotFoundError("Conversation not found");
++
++  const table = await getRoleTable();
++  const role = resolveConversationRole(conv, userId);
++  if (!role) throw new ForbiddenError("Not a participant");
++
++  const permissions = effectivePermissions(table, role);
++  if (permission && !permissions.has(permission)) {
++    throw new ForbiddenError(`Missing permission: ${permission}`);
++  }
++
++  const roleOf = (uid: string) => resolveConversationRole(conv, uid);
++  return {
++    conv,
++    role,
++    permissions,
++    can: (p) => permissions.has(p),
++    roleOf,
++    outranks: (targetId) =>
++      roleRank(table, role) > roleRank(table, roleOf(targetId)),
++  };
++}
+diff --git a/backend/src/socket/chatEvent.ts b/backend/src/socket/chatEvent.ts
+index 692a517..b951b04 100644
+--- a/backend/src/socket/chatEvent.ts
++++ b/backend/src/socket/chatEvent.ts
+@@ -1,16 +1,42 @@
+ import type { Socket, Server as SocketIOServer } from "socket.io";
+ import Conversation from "../modals/Conversation.js";
+ import Message from "../modals/Message.js";
++import User from "../modals/User.js";
++import { PERMISSIONS } from "../rbac/permissions.js";
++import { authorizeConversation } from "../rbac/rbacService.js";
++import { ForbiddenError } from "../rbac/errors.js";
++import { areFriends } from "./friendEvent.js";
+ 
+ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+   socket.on("newConversation", async (data) => {
+     console.log("Sự kiện tạo cuộc trò chuyện mới:", data);
+ 
+     try {
++      const creator = socket.data.userId as string;
++      if (data?.type !== "direct" && data?.type !== "group") {
++        throw new Error("Invalid conversation type");
++      }
++      // Người tạo luôn là thành viên; không tin hoàn toàn danh sách client gửi lên.
++      const participants: string[] = Array.from(
++        new Set([creator, ...(data.participants || []).map(String)]),
++      );
++      if (data.type === "direct" && participants.length !== 2) {
++        throw new ForbiddenError("Direct conversation needs exactly 2 users");
++      }
++      if (data.type === "group") {
++        if (participants.length < 2) throw new Error("Group needs members");
++        // Giống addMembers: chỉ được kéo BẠN BÈ vào nhóm.
++        const others = participants.filter((id) => id !== creator);
++        const ok = await Promise.all(others.map((id) => areFriends(creator, id)));
++        if (ok.some((v) => !v)) {
++          throw new ForbiddenError("Chỉ có thể thêm bạn bè vào nhóm");
++        }
++      }
++
+       if (data.type == "direct") {
+         const existingConversation = await Conversation.findOne({
+           type: "direct",
+-          participants: { $all: data.participants, $size: 2 },
++          participants: { $all: participants, $size: 2 },
+         })
+           .populate({
+             path: "participants",
+@@ -27,17 +53,18 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+         }
+       }
+ 
++      // createdBy = người tạo -> role Leader trong nhóm (xem rbacCore.resolveConversationRole)
+       const conversation = await Conversation.create({
+         type: data.type,
+-        participants: data.participants,
++        participants,
+         name: data.name || "",
+         avatar: data.avatar || "",
+-        createdBy: socket.data.userId,
++        createdBy: creator,
+         admins: [],
+       });
+ 
+       const connectedSockets = Array.from(io.sockets.sockets.values()).filter(
+-        (s) => data.participants.includes(s.data.userId),
++        (s) => participants.includes(s.data.userId),
+       );
+ 
+       connectedSockets.forEach((participantSocket) => {
+@@ -66,7 +93,10 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+ 
+       socket.emit("newConversation", {
+         success: false,
+-        message: "Không thể tạo cuộc trò chuyện",
++        message:
++          error instanceof ForbiddenError
++            ? error.message
++            : "Không thể tạo cuộc trò chuyện",
+       });
+     }
+   });
+@@ -113,9 +143,21 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+ 
+   socket.on("newMessage", async (data) => {
+     try {
++      // Người gửi LUÔN lấy từ token đã xác thực, không tin data.sender từ client
++      // (tránh giả mạo người gửi), và phải có quyền message.send trong cuộc trò chuyện.
++      const senderId = socket.data.userId as string;
++      await authorizeConversation(
++        data.conversationId,
++        senderId,
++        PERMISSIONS.MESSAGE_SEND,
++      );
++      const senderDoc: any = await User.findById(senderId)
++        .select("name avatar")
++        .lean();
++
+       const message = await Message.create({
+         conversationId: data.conversationId,
+-        senderId: data.sender.id,
++        senderId,
+         content: data.content,
+         attachment: data.attachment,
+       });
+@@ -126,16 +168,16 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+           id: message._id,
+           content: data.content,
+           sender: {
+-            id: data.sender.id,
+-            name: data.sender.name,
+-            avatar: data.sender.avatar,
++            id: senderId,
++            name: senderDoc?.name ?? socket.data.name,
++            avatar: senderDoc?.avatar ?? socket.data.avatar,
+           },
+           attachment: data.attachment,
+           createdAt: new Date().toISOString(),
+           conversationId: data.conversationId,
+         },
+       });
+-      
++
+       await Conversation.findByIdAndUpdate(data.conversationId, {
+         lastMessage: message._id,
+         updatedAt: new Date(),
+@@ -152,6 +194,11 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+ 
+   socket.on("getMessages", async (data: { conversationId: string }) => {
+     try {
++      await authorizeConversation(
++        data.conversationId,
++        socket.data.userId,
++        PERMISSIONS.MESSAGE_READ,
++      );
+       const messages = await Message.find({
+         conversationId: data.conversationId,
+       })
+@@ -191,8 +238,15 @@ export function registerChatEvents(io: SocketIOServer, socket: Socket) {
+     try {
+       const msg = await Message.findById(data?.messageId);
+       if (!msg) throw new Error("Not found");
++      // RBAC: còn là thành viên & có quyền thu hồi tin của mình ...
++      await authorizeConversation(
++        msg.conversationId.toString(),
++        socket.data.userId,
++        PERMISSIONS.MESSAGE_DELETE_OWN,
++      );
++      // ... + kiểm tra mức bản ghi (row-level): chỉ thu hồi tin do CHÍNH MÌNH gửi.
+       if (msg.senderId.toString() !== socket.data.userId)
+-        throw new Error("Forbidden");
++        throw new ForbiddenError();
+ 
+       msg.deleted = true;
+       msg.content = "";
+diff --git a/backend/src/socket/groupEvent.ts b/backend/src/socket/groupEvent.ts
+index 43826c5..f9bab30 100644
+--- a/backend/src/socket/groupEvent.ts
++++ b/backend/src/socket/groupEvent.ts
+@@ -2,31 +2,32 @@ import type { Socket, Server as SocketIOServer } from "socket.io";
+ import Conversation from "../modals/Conversation.js";
+ import Message from "../modals/Message.js";
+ import { areFriends } from "./friendEvent.js";
++import { PERMISSIONS } from "../rbac/permissions.js";
++import { authorizeConversation } from "../rbac/rbacService.js";
++import { ForbiddenError } from "../rbac/errors.js";
+ 
+ const idOf = (v: any) => (v?._id ?? v)?.toString();
+ const IMAGE_REGEX = /\.(jpe?g|png|gif|webp|heic)(\?.*)?$/i;
++
+ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+   const me = () => socket.data.userId as string;
+ 
+-  const loadConversation = async (conversationId: string) => {
+-    const c = await Conversation.findById(conversationId);
+-    if (!c) throw new Error("Conversation not found");
+-    if (!c.participants.some((p: any) => idOf(p) === me()))
+-      throw new Error("Not a participants");
+-    return c;
+-  };
+-
+-  const isLeader = (c: any, uid: string) => idOf(c.createdBy) === uid;
+-  const isAdmin = (c: any, uid: string) =>
+-    (c.admins || []).some((a: any) => idOf(a) === uid);
+   const notifyUpdated = (conversationId: string) =>
+     io.to(conversationId).emit("conversationUpdated", {
+       success: true,
+       data: { conversationId },
+     });
++
++  // Mọi quyết định "được làm gì" đều đi qua RBAC (authorizeConversation),
++  // không còn so sánh createdBy / admins rải rác trong từng handler.
++
+   socket.on("getConversationInfo", async (data: { conversationId: string }) => {
+     try {
+-      await loadConversation(data.conversationId);
++      const auth = await authorizeConversation(
++        data.conversationId,
++        me(),
++        PERMISSIONS.CONVERSATION_VIEW,
++      );
+       const conv: any = await Conversation.findById(data.conversationId)
+         .populate({ path: "participants", select: "name avatar email" })
+         .lean();
+@@ -47,6 +48,10 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+           avatar: conv.avatar,
+           createdBy: idOf(conv.createdBy),
+           admins: (conv.admins || []).map(idOf),
++          // Mới (không ảnh hưởng client cũ): role & quyền của người đang xem,
++          // để UI ẩn/hiện nút. Server vẫn kiểm quyền lại ở mỗi thao tác.
++          myRole: auth.role,
++          myPermissions: Array.from(auth.permissions),
+           participants: conv.participants.map((p: any) => ({
+             id: p._id.toString(),
+             name: p.name,
+@@ -73,18 +78,19 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+     "removeMember",
+     async (data: { conversationId: string; userId: string }) => {
+       try {
+-        const c = await loadConversation(data.conversationId);
+-        if (c.type !== "group") throw new Error("Not a group");
+-        const target = data.userId;
+-        const actorIsLeader = isLeader(c, me());
+-        const actorIsAdmin = isAdmin(c, me());
+-
++        const auth = await authorizeConversation(
++          data.conversationId,
++          me(),
++          PERMISSIONS.MEMBER_REMOVE,
++        );
++        if (auth.conv.type !== "group") throw new Error("Not a group");
++        const target = String(data.userId);
+         if (target === me()) throw new Error("User leaveGroup");
+-        if (isLeader(c, target)) throw new Error("Can not remove leader");
+-        if (!actorIsLeader) {
+-          if (!actorIsAdmin) throw new Error("No permission");
+-          if (isAdmin(c, target)) throw new Error("No permission");
+-        }
++        if (!auth.roleOf(target)) throw new Error("Not a member");
++        // Chỉ được xoá người có cấp THẤP HƠN mình:
++        // Leader xoá được Admin/Member, Admin chỉ xoá được Member, không ai xoá được Leader.
++        if (!auth.outranks(target)) throw new ForbiddenError();
++
+         await Conversation.findByIdAndUpdate(data.conversationId, {
+           $pull: { participants: target, admins: target },
+         });
+@@ -113,18 +119,21 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+       isAdmin: boolean;
+     }) => {
+       try {
+-        const c = await loadConversation(data.conversationId);
+-        if (c.type !== "group" || !isLeader(c, me()))
+-          throw new Error("No permission");
+-        if (isLeader(c, data.userId)) throw new Error("Leader is already top");
+-        if (!c.participants.some((p: any) => idOf(p) === data.userId))
+-          throw new Error("Not a member");
++        const auth = await authorizeConversation(
++          data.conversationId,
++          me(),
++          PERMISSIONS.MEMBER_SET_ADMIN,
++        );
++        if (auth.conv.type !== "group") throw new ForbiddenError();
++        const target = String(data.userId);
++        if (!auth.roleOf(target)) throw new Error("Not a member");
++        if (!auth.outranks(target)) throw new Error("Leader is already top");
+ 
+         await Conversation.findByIdAndUpdate(
+           data.conversationId,
+           data.isAdmin
+-            ? { $addToSet: { admins: data.userId } }
+-            : { $pull: { admins: data.userId } },
++            ? { $addToSet: { admins: target } }
++            : { $pull: { admins: target } },
+         );
+         notifyUpdated(data.conversationId);
+         socket.emit("setAdmin", { success: true });
+@@ -140,7 +149,12 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+ 
+   socket.on("leaveGroup", async (data: { conversationId: string }) => {
+     try {
+-      const c = await loadConversation(data.conversationId);
++      const auth = await authorizeConversation(
++        data.conversationId,
++        me(),
++        PERMISSIONS.GROUP_LEAVE,
++      );
++      const c = auth.conv;
+       if (c.type !== "group") throw new Error("Not a group");
+       const remaining = c.participants
+         .map(idOf)
+@@ -151,7 +165,8 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+         await Conversation.findByIdAndDelete(data.conversationId);
+       } else {
+         const update: any = { $pull: { participants: me() } };
+-        if (isLeader(c, me())) {
++        if (auth.role === "Leader") {
++          // Trưởng nhóm rời: chuyển quyền cho admin còn lại, nếu không có thì thành viên đầu tiên.
+           const adminIds = (c.admins || []).map(idOf);
+           const newLeader =
+             adminIds.find((a: string) => remaining.includes(a)) ?? remaining[0];
+@@ -184,12 +199,14 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+         socket.emit("addMembers", { success: false, message });
+       };
+       try {
+-        const c = await loadConversation(data.conversationId);
+-        if(c.type !== "group") return fail("Đây không phải nhóm");
++        const auth = await authorizeConversation(
++          data.conversationId,
++          me(),
++          PERMISSIONS.MEMBER_ADD,
++        );
++        const c = auth.conv;
++        if (c.type !== "group") return fail("Đây không phải nhóm");
+ 
+-        if(!isLeader(c, me()) && !isAdmin(c, me())){
+-          return fail("Bạn không có quyền thêm thành viên")
+-        }
+         const existing = new Set(c.participants.map(idOf));
+         const ids = Array.from(
+           new Set((data.userIds || []).map(String)),
+@@ -210,15 +227,19 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
+             data: { conversationId: data.conversationId },
+           });
+         });
+-        notifyUpdated(data.conversationId); 
++        notifyUpdated(data.conversationId);
+ 
+         socket.emit("addMembers", {
+           success: true,
+           data: { added: ids.length },
+         });
+       } catch (error: any) {
+-         console.log("addMembers error:", error);
+-         fail("Không thể thêm thành viên");
++        console.log("addMembers error:", error);
++        fail(
++          error instanceof ForbiddenError
++            ? "Bạn không có quyền thêm thành viên"
++            : "Không thể thêm thành viên",
++        );
+       }
+     },
+   );
+diff --git a/backend/src/socket/socket.ts b/backend/src/socket/socket.ts
+index 55899db..bfaac2e 100644
+--- a/backend/src/socket/socket.ts
++++ b/backend/src/socket/socket.ts
+@@ -56,6 +56,11 @@ export function initializeSocket(server: any): SocketIOServer {
+     registerFriendEvents(io, socket);
+     registerGroupEvents(io, socket);
+ 
++    // Phòng riêng của user: các handler dùng `user:<id>` để gửi sự kiện cá nhân và
++    // để cưỡng chế rời phòng chat khi bị xoá khỏi nhóm (socketsLeave). Trước đây
++    // không socket nào join phòng này nên người bị xoá vẫn nhận được tin realtime.
++    socket.join(`user:${userId}`);
++
+     try {
+       const conversations = await Conversation.find({
+         participants: userId,

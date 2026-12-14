@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import connectDB from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
 import { initializeSocket } from "./socket/socket.js";
+import { seedRbac } from "./rbac/rbacService.js";
 dotenv.config();
 
 const app = express();
@@ -19,8 +20,10 @@ const server = http.createServer(app);
 initializeSocket(server);
 
 connectDB()
-  .then(() => {
+  .then(async () => {
     console.log("Database Connected");
+    await seedRbac();
+    console.log("RBAC seeded");
     server.listen(PORT, () => {
       console.log("Server is running on port", PORT);
     });

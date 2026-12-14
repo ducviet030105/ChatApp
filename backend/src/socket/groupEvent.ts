@@ -2,31 +2,32 @@ import type { Socket, Server as SocketIOServer } from "socket.io";
 import Conversation from "../modals/Conversation.js";
 import Message from "../modals/Message.js";
 import { areFriends } from "./friendEvent.js";
+import { PERMISSIONS } from "../rbac/permissions.js";
+import { authorizeConversation } from "../rbac/rbacService.js";
+import { ForbiddenError } from "../rbac/errors.js";
 
 const idOf = (v: any) => (v?._id ?? v)?.toString();
 const IMAGE_REGEX = /\.(jpe?g|png|gif|webp|heic)(\?.*)?$/i;
+
 export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
   const me = () => socket.data.userId as string;
 
-  const loadConversation = async (conversationId: string) => {
-    const c = await Conversation.findById(conversationId);
-    if (!c) throw new Error("Conversation not found");
-    if (!c.participants.some((p: any) => idOf(p) === me()))
-      throw new Error("Not a participants");
-    return c;
-  };
-
-  const isLeader = (c: any, uid: string) => idOf(c.createdBy) === uid;
-  const isAdmin = (c: any, uid: string) =>
-    (c.admins || []).some((a: any) => idOf(a) === uid);
   const notifyUpdated = (conversationId: string) =>
     io.to(conversationId).emit("conversationUpdated", {
       success: true,
       data: { conversationId },
     });
+
+  // Mọi quyết định "được làm gì" đều đi qua RBAC (authorizeConversation),
+  // không còn so sánh createdBy / admins rải rác trong từng handler.
+
   socket.on("getConversationInfo", async (data: { conversationId: string }) => {
     try {
-      await loadConversation(data.conversationId);
+      const auth = await authorizeConversation(
+        data.conversationId,
+        me(),
+        PERMISSIONS.CONVERSATION_VIEW,
+      );
       const conv: any = await Conversation.findById(data.conversationId)
         .populate({ path: "participants", select: "name avatar email" })
         .lean();
@@ -47,6 +48,10 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
           avatar: conv.avatar,
           createdBy: idOf(conv.createdBy),
           admins: (conv.admins || []).map(idOf),
+          // Mới (không ảnh hưởng client cũ): role & quyền của người đang xem,
+          // để UI ẩn/hiện nút. Server vẫn kiểm quyền lại ở mỗi thao tác.
+          myRole: auth.role,
+          myPermissions: Array.from(auth.permissions),
           participants: conv.participants.map((p: any) => ({
             id: p._id.toString(),
             name: p.name,
@@ -73,18 +78,19 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
     "removeMember",
     async (data: { conversationId: string; userId: string }) => {
       try {
-        const c = await loadConversation(data.conversationId);
-        if (c.type !== "group") throw new Error("Not a group");
-        const target = data.userId;
-        const actorIsLeader = isLeader(c, me());
-        const actorIsAdmin = isAdmin(c, me());
-
+        const auth = await authorizeConversation(
+          data.conversationId,
+          me(),
+          PERMISSIONS.MEMBER_REMOVE,
+        );
+        if (auth.conv.type !== "group") throw new Error("Not a group");
+        const target = String(data.userId);
         if (target === me()) throw new Error("User leaveGroup");
-        if (isLeader(c, target)) throw new Error("Can not remove leader");
-        if (!actorIsLeader) {
-          if (!actorIsAdmin) throw new Error("No permission");
-          if (isAdmin(c, target)) throw new Error("No permission");
-        }
+        if (!auth.roleOf(target)) throw new Error("Not a member");
+        // Chỉ được xoá người có cấp THẤP HƠN mình:
+        // Leader xoá được Admin/Member, Admin chỉ xoá được Member, không ai xoá được Leader.
+        if (!auth.outranks(target)) throw new ForbiddenError();
+
         await Conversation.findByIdAndUpdate(data.conversationId, {
           $pull: { participants: target, admins: target },
         });
@@ -113,18 +119,21 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
       isAdmin: boolean;
     }) => {
       try {
-        const c = await loadConversation(data.conversationId);
-        if (c.type !== "group" || !isLeader(c, me()))
-          throw new Error("No permission");
-        if (isLeader(c, data.userId)) throw new Error("Leader is already top");
-        if (!c.participants.some((p: any) => idOf(p) === data.userId))
-          throw new Error("Not a member");
+        const auth = await authorizeConversation(
+          data.conversationId,
+          me(),
+          PERMISSIONS.MEMBER_SET_ADMIN,
+        );
+        if (auth.conv.type !== "group") throw new ForbiddenError();
+        const target = String(data.userId);
+        if (!auth.roleOf(target)) throw new Error("Not a member");
+        if (!auth.outranks(target)) throw new Error("Leader is already top");
 
         await Conversation.findByIdAndUpdate(
           data.conversationId,
           data.isAdmin
-            ? { $addToSet: { admins: data.userId } }
-            : { $pull: { admins: data.userId } },
+            ? { $addToSet: { admins: target } }
+            : { $pull: { admins: target } },
         );
         notifyUpdated(data.conversationId);
         socket.emit("setAdmin", { success: true });
@@ -140,7 +149,12 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
 
   socket.on("leaveGroup", async (data: { conversationId: string }) => {
     try {
-      const c = await loadConversation(data.conversationId);
+      const auth = await authorizeConversation(
+        data.conversationId,
+        me(),
+        PERMISSIONS.GROUP_LEAVE,
+      );
+      const c = auth.conv;
       if (c.type !== "group") throw new Error("Not a group");
       const remaining = c.participants
         .map(idOf)
@@ -151,7 +165,8 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
         await Conversation.findByIdAndDelete(data.conversationId);
       } else {
         const update: any = { $pull: { participants: me() } };
-        if (isLeader(c, me())) {
+        if (auth.role === "Leader") {
+          // Trưởng nhóm rời: chuyển quyền cho admin còn lại, nếu không có thì thành viên đầu tiên.
           const adminIds = (c.admins || []).map(idOf);
           const newLeader =
             adminIds.find((a: string) => remaining.includes(a)) ?? remaining[0];
@@ -184,12 +199,14 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
         socket.emit("addMembers", { success: false, message });
       };
       try {
-        const c = await loadConversation(data.conversationId);
-        if(c.type !== "group") return fail("Đây không phải nhóm");
+        const auth = await authorizeConversation(
+          data.conversationId,
+          me(),
+          PERMISSIONS.MEMBER_ADD,
+        );
+        const c = auth.conv;
+        if (c.type !== "group") return fail("Đây không phải nhóm");
 
-        if(!isLeader(c, me()) && !isAdmin(c, me())){
-          return fail("Bạn không có quyền thêm thành viên")
-        }
         const existing = new Set(c.participants.map(idOf));
         const ids = Array.from(
           new Set((data.userIds || []).map(String)),
@@ -210,15 +227,19 @@ export function registerGroupEvents(io: SocketIOServer, socket: Socket) {
             data: { conversationId: data.conversationId },
           });
         });
-        notifyUpdated(data.conversationId); 
+        notifyUpdated(data.conversationId);
 
         socket.emit("addMembers", {
           success: true,
           data: { added: ids.length },
         });
       } catch (error: any) {
-         console.log("addMembers error:", error);
-         fail("Không thể thêm thành viên");
+        console.log("addMembers error:", error);
+        fail(
+          error instanceof ForbiddenError
+            ? "Bạn không có quyền thêm thành viên"
+            : "Không thể thêm thành viên",
+        );
       }
     },
   );
