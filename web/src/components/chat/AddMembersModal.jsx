@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import Modal from "../common/Modal";
 import Avatar from "../common/Avatar";
-import { useChat } from "../../contexts/ChatContext";
+import { useChat } from "../../contexts/chatStore";
 import { idOf } from "../../lib/utils";
 
 export default function AddMembersModal({
@@ -27,10 +27,6 @@ export default function AddMembersModal({
 
   useEffect(() => {
     if (!open) return;
-    setSelected([]);
-    setSearch("");
-    setError("");
-    setSaving(false);
     refreshFriends();
   }, [open, refreshFriends]);
 

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileTextIcon,
   Loader2Icon,
   PaperclipIcon,
   SendIcon,
+  SmileIcon,
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
@@ -12,6 +13,13 @@ import {
   uploadToCloudinary,
 } from "../../lib/cloudinary";
 
+const EMOJIS = [
+  "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎",
+  "🤩", "🥳", "😢", "😭", "😡", "🤔", "😴", "🤗",
+  "👍", "👎", "👏", "🙏", "❤️", "🔥", "🎉", "✨",
+  "💯", "🤝", "☕", "🌹", "🍀", "⭐", "💪", "👋",
+];
+
 export default function ChatComposer({
   onSend,
   disabled = false,
@@ -19,27 +27,48 @@ export default function ChatComposer({
 }) {
   const [text, setText] = useState("");
   const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [emojiOpen, setEmojiOpen] = useState(false);
 
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
+  const emojiRef = useRef(null);
 
   useEffect(() => {
-    if (!file || !file.type?.startsWith("image/")) {
-      setPreview("");
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
+    if (!emojiOpen) return undefined;
+
+    const onPointerDown = (event) => {
+      if (emojiRef.current?.contains(event.target)) return;
+      setEmojiOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setEmojiOpen(false);
+    };
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [emojiOpen]);
+
+  const preview = useMemo(() => {
+    if (!file || !file.type?.startsWith("image/")) return "";
+    return URL.createObjectURL(file);
   }, [file]);
+
+  useEffect(() => {
+    if (!preview) return undefined;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
 
   const reset = () => {
     setText("");
     setFile(null);
-    setPreview("");
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
@@ -106,8 +135,13 @@ export default function ChatComposer({
     setError("");
   };
 
+  const insertEmoji = (emoji) => {
+    setText((prev) => `${prev}${emoji}`);
+    textareaRef.current?.focus();
+  };
+
   return (
-    <div className="tami-glass border-t border-white/5 px-3 py-2.5">
+    <div className="tami-glass relative border-t border-white/5 px-3 py-2.5">
       {error && (
         <div className="mb-2 text-xs text-error">{error}</div>
       )}
@@ -162,6 +196,42 @@ export default function ChatComposer({
         >
           <PaperclipIcon className="w-5 h-5" />
         </button>
+
+        <div ref={emojiRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setEmojiOpen((prev) => !prev)}
+            className={`btn btn-ghost btn-sm btn-circle ${
+              emojiOpen ? "text-primary" : "text-base-content/60"
+            }`}
+            title="Chèn emoji"
+            aria-label="Chèn emoji"
+            aria-expanded={emojiOpen}
+          >
+            <SmileIcon className="w-5 h-5" />
+          </button>
+
+          {emojiOpen && (
+            <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(18rem,82vw)] rounded-2xl border border-base-300/70 bg-base-100/95 p-2 shadow-2xl backdrop-blur">
+              <p className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-base-content/40">
+                Cảm xúc
+              </p>
+              <div className="grid grid-cols-8 gap-0.5">
+                {EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => insertEmoji(emoji)}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-lg transition hover:scale-110 hover:bg-base-300/60 active:scale-95"
+                    aria-label={`Chèn ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
         <textarea
           ref={textareaRef}

@@ -1,27 +1,7 @@
 import { Navigate, Route, Routes } from "react-router";
-import { useAuth } from "./contexts/AuthContext";
-import HomePage from "./pages/HomePage";
-import ChatPage from "./pages/ChatPage";
+import { useAuth } from "./contexts/authStore";
 import PageLoader from "./components/PageLoader";
-
-/**
- * ============================================================
- *  CẤU HÌNH ROUTER TẬP TRUNG
- * ------------------------------------------------------------
- *  Muốn thêm 1 trang mới -> chỉ cần thêm 1 object vào mảng
- *  `appRoutes` bên dưới. Không cần sửa App.jsx / main.jsx.
- *
- *  path    : đường dẫn, ví dụ "/chat"
- *  element : component của trang
- *  access  : "guest" -> chỉ khách (chưa đăng nhập)
- *            "auth"  -> chỉ người đã đăng nhập
- *            "both"  -> ai cũng vào được
- * ============================================================
- */
-export const appRoutes = [
-  { path: "/", element: <HomePage />, access: "guest" },
-  { path: "/chat", element: <ChatPage />, access: "auth" },
-];
+import { appRoutes } from "./routes";
 
 // Khi bị chặn quyền thì đẩy về đâu
 const REDIRECT_WHEN_LOGGED_IN = "/chat";

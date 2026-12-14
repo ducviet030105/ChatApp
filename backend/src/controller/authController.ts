@@ -5,7 +5,17 @@ import User from "../modals/User.js";
 import bcrypt from "bcryptjs";
 import { generateToken } from "../utils/token.js";
 
-const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY! });
+// Tạo Clerk client lười (lazy): dotenv.config() được gọi ở index.ts SAU khi
+// module này được import, nên không thể đọc process.env ở top-level.
+let clerkClient: ReturnType<typeof createClerkClient> | null = null;
+
+function getClerkClient() {
+  const secretKey = process.env.CLERK_SECRET_KEY;
+  if (!secretKey) return null;
+  if (!clerkClient) clerkClient = createClerkClient({ secretKey });
+  return clerkClient;
+}
+
 
 export const registerUser = async (
   req: Request,
@@ -110,14 +120,21 @@ export const loginUser = async (req: Request, res: Response) => {
 };
 export const clerkLogin = async (req: Request, res: Response) => {
   try {
+    const secretKey = process.env.CLERK_SECRET_KEY;
+    const clerk = getClerkClient();
+    if (!secretKey || !clerk) {
+      console.error("clerkLogin: thiếu CLERK_SECRET_KEY trong .env");
+      return res.status(500).json({
+        success: false,
+        message: "Máy chủ chưa cấu hình đăng nhập Google (CLERK_SECRET_KEY)",
+      });
+    }
     const clerkToken =
       req.headers.authorization?.replace("Bearer ", "") || req.body?.token;
     if (!clerkToken) {
       return res.status(401).json({ success: false, message: "Thiếu token" });
     }
-    const payload = await verifyToken(clerkToken, {
-      secretKey: process.env.CLERK_SECRET_KEY!,
-    });
+    const payload = await verifyToken(clerkToken, { secretKey });
     const clerkId = payload.sub;
 
     const cu = await clerk.users.getUser(clerkId);

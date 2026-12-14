@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
+  BellIcon,
+  BellOffIcon,
   ChevronDownIcon,
   InboxIcon,
   InfoIcon,
@@ -28,9 +30,17 @@ import FriendsModal from "../components/chat/FriendsModal";
 import NewChatModal from "../components/chat/NewChatModal";
 import ProfileModal from "../components/chat/ProfileModal";
 import ConversationInfoModal from "../components/chat/ConversationInfoModal";
-import { useAuth } from "../contexts/AuthContext";
-import { useChat } from "../contexts/ChatContext";
+import NotificationStack from "../components/chat/NotificationStack";
+import SettingsModal from "../components/chat/SettingsModal";
+import { useAuth } from "../contexts/authStore";
+import { useChat } from "../contexts/chatStore";
+import useNotifyPrefs from "../hooks/useNotifyPrefs";
 import { formatDayLabel, idOf } from "../lib/utils";
+import {
+  installAudioUnlock,
+  requestNotificationPermission,
+  showBrowserNotification,
+} from "../lib/notify";
 
 const getConvMeta = (conversation, meId) => {
   const isDirect = conversation?.type === "direct";
@@ -109,9 +119,15 @@ function ChatPage() {
     meId,
     openConversation,
     sendMessage,
+    deleteMessage,
     fetchFriendStatus,
+    isUnfriendPending,
     sendFriendRequest,
     respondFriendRequest,
+    notifications,
+    dismissNotification,
+    unreadByConv,
+    setActiveConversation,
   } = useChat();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -123,10 +139,15 @@ function ChatPage() {
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(true);
-  const [infoId, setInfoId] = useState("");
   const [lightbox, setLightbox] = useState("");
-  const [actionError, setActionError] = useState("");
+  const [actionError, setActionErrorState] = useState({
+    id: "",
+    message: "",
+  });
   const [acting, setActing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { prefs: notifyPrefs, updatePrefs: updateNotifyPrefs } =
+    useNotifyPrefs();
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
@@ -149,15 +170,20 @@ function ChatPage() {
     [activeConversation, meId],
   );
 
-  const activeFriendInfo =
+  const activeOtherId =
     activeMeta?.isDirect && activeMeta.other
-      ? friendStatuses[idOf(activeMeta.other)] || null
-      : null;
+      ? idOf(activeMeta.other)
+      : "";
+
+  const activeFriendInfo = activeOtherId
+    ? friendStatuses[activeOtherId] || null
+    : null;
   const activeFriendStatus = activeFriendInfo?.status || "";
 
-  const messages = activeId
-    ? messagesByConv[activeId] || []
-    : [];
+  const messages = useMemo(
+    () => (activeId ? messagesByConv[activeId] || [] : []),
+    [activeId, messagesByConv],
+  );
   const isMessagesLoading = activeId
     ? Boolean(messagesLoading[activeId])
     : false;
@@ -171,20 +197,61 @@ function ChatPage() {
     openConversation(activeId);
   }, [activeId, connected, openConversation]);
 
+  // Kiểm tra lại trạng thái bạn bè của chat đang mở. Backend chưa đẩy
+  // friendStatusChanged tới room user, nên web poll nhanh (1s khi tab đang
+  // xem, 8s khi ẩn tab) để hủy kết bạn phía bên kia gần như tức thì.
   useEffect(() => {
-    if (!activeMeta?.isDirect || !activeMeta.other || !connected) {
-      return;
-    }
-    const uid = idOf(activeMeta.other);
-    if (!uid || friendStatuses[uid]) return;
-    fetchFriendStatus(uid);
-  }, [
-    activeMeta?.isDirect,
-    activeMeta?.other,
-    connected,
-    friendStatuses,
-    fetchFriendStatus,
-  ]);
+    if (!activeOtherId || !connected) return undefined;
+
+    let cancelled = false;
+    let timer = 0;
+    let busy = false;
+
+    const refresh = async () => {
+      if (cancelled || busy) return;
+      // Đang hủy kết bạn: bỏ qua poll để không kéo trạng thái về "friend"
+      // trước khi server xác nhận xoá xong.
+      if (isUnfriendPending(activeOtherId)) return;
+      busy = true;
+      try {
+        await fetchFriendStatus(activeOtherId);
+      } finally {
+        busy = false;
+      }
+    };
+
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => {
+          refresh();
+          schedule();
+        },
+        document.hidden ? 8000 : 1000,
+      );
+    };
+
+    refresh();
+    schedule();
+
+    const onFocus = () => {
+      refresh();
+      schedule();
+    };
+    const onVisible = () => {
+      refresh();
+      schedule();
+    };
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [activeOtherId, connected, fetchFriendStatus, isUnfriendPending]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({
@@ -193,14 +260,13 @@ function ChatPage() {
     });
   }, [activeId, rows.length, isMessagesLoading]);
 
-  useEffect(() => {
-    setActionError("");
-  }, [activeId]);
-
-  // Panel chi tiết luôn đi theo hội thoại đang mở
-  useEffect(() => {
-    setInfoId(activeId);
-  }, [activeId]);
+  // Lỗi thao tác chỉ hiển thị ở đúng hội thoại đã phát sinh lỗi,
+  // không cần effect reset mỗi khi đổi chat.
+  const setActionError = (message) => {
+    setActionErrorState({ id: activeId, message });
+  };
+  const actionErrorMessage =
+    actionError.id === activeId ? actionError.message : "";
 
   // Theo dõi trạng thái mạng của trình duyệt để khoá nút Gửi khi offline
   useEffect(() => {
@@ -213,6 +279,31 @@ function ChatPage() {
       window.removeEventListener("offline", goOffline);
     };
   }, []);
+
+  // Đồng bộ hội thoại đang mở (để không báo tin nhắn của chính hội thoại đó)
+  useEffect(() => {
+    setActiveConversation(activeId);
+  }, [activeId, setActiveConversation]);
+
+  // Nhiều trình duyệt chặn âm thanh cho tới lần tương tác đầu tiên
+  useEffect(() => installAudioUnlock(), []);
+
+  // Bấm vào thông báo hệ thống (Notification API) -> mở đúng hội thoại/modal
+  useEffect(() => {
+    const openConversation = (event) => {
+      const cid = idOf(event?.detail?.conversationId);
+      if (!cid) return;
+      setSearchParams({ chat: cid });
+      setSearch("");
+    };
+    const openFriends = () => setFriendsOpen(true);
+    window.addEventListener("tami:open-conversation", openConversation);
+    window.addEventListener("tami:open-friends", openFriends);
+    return () => {
+      window.removeEventListener("tami:open-conversation", openConversation);
+      window.removeEventListener("tami:open-friends", openFriends);
+    };
+  }, [setSearchParams]);
 
   const selectConversation = (id) => {
     const cid = idOf(id);
@@ -228,6 +319,39 @@ function ChatPage() {
     setNewChatOpen(true);
   };
 
+  const handleTogglePush = async () => {
+    if (notifyPrefs.notifications) {
+      updateNotifyPrefs({ notifications: false });
+      return;
+    }
+
+    const permission = await requestNotificationPermission();
+    updateNotifyPrefs({ notifications: true });
+
+    if (permission === "granted") {
+      showBrowserNotification({
+        title: "TaMi",
+        body: "Đã bật thông báo tin nhắn mới và lời mời kết bạn.",
+      });
+    }
+  };
+
+  const handleOpenNotification = (notif) => {
+    if (!notif) return;
+    dismissNotification(notif.id);
+    setFriendsOpen(false);
+    setNewChatOpen(false);
+    setProfileOpen(false);
+    setInfoOpen(false);
+    if (notif.type === "friend_request") {
+      setFriendsOpen(true);
+      return;
+    }
+    if (notif.conversationId) {
+      selectConversation(notif.conversationId);
+    }
+  };
+
   const handleCreated = (conv) => {
     const cid = idOf(conv?._id || conv?.id);
     if (!cid) return;
@@ -238,9 +362,21 @@ function ChatPage() {
 
   const handleSend = async ({ content, attachment }) => {
     if (!activeId) return false;
-    if (activeMeta?.isDirect && activeFriendStatus !== "friend") {
-      return false;
+
+    // Kiểm tra lại quan hệ bạn bè ngay trước khi gửi (giống "block" của Messenger):
+    // nếu người kia vừa hủy kết bạn, tin nhắn sẽ không được gửi đi.
+    if (activeMeta?.isDirect) {
+      if (!activeOtherId) return false;
+      setActionError("");
+      const fresh = await fetchFriendStatus(activeOtherId);
+      const status =
+        fresh?.status || friendStatuses[activeOtherId]?.status || "none";
+      if (status !== "friend") {
+        setActionError("Bạn cần kết bạn với người này để nhắn tin.");
+        return false;
+      }
     }
+
     return sendMessage(activeId, content, attachment);
   };
 
@@ -277,8 +413,31 @@ function ChatPage() {
     }
   };
 
+  const handleDeleteMessage = async (message) => {
+    const mid = idOf(message?.id);
+    if (!mid) return;
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm("Tin nhắn sẽ bị thu hồi với tất cả mọi người.")
+    ) {
+      return;
+    }
+    setActionError("");
+    try {
+      await deleteMessage(mid);
+    } catch (err) {
+      if (typeof window !== "undefined") {
+        window.alert(err?.message || "Không thể thu hồi tin nhắn");
+      }
+    }
+  };
+
   const handleCall = (video) => {
     if (!activeId || !activeMeta) return;
+    if (activeMeta.isDirect && activeFriendStatus !== "friend") {
+      setActionError("Bạn cần kết bạn với người này để gọi.");
+      return;
+    }
     const room = `TaMi-${String(activeId).slice(-8)}-${Date.now().toString(36)}`;
     const url = `https://meet.jit.si/${room}${
       video ? "" : "#config.startWithVideoMuted=true"
@@ -294,6 +453,14 @@ function ChatPage() {
     !activeMeta?.isDirect || activeFriendStatus === "friend";
   // Phải có mạng + socket kết nối mới được bật nút gửi
   const canSendMessage = canSend && connected && online;
+
+  const greeting = (() => {
+    const hour = new Date().getHours();
+    if (hour < 11) return { text: "Chào buổi sáng", emoji: "☀️" };
+    if (hour < 14) return { text: "Chào buổi trưa", emoji: "🌤️" };
+    if (hour < 18) return { text: "Chào buổi chiều", emoji: "🌇" };
+    return { text: "Chào buổi tối", emoji: "🌙" };
+  })();
 
   const q = search.trim().toLowerCase();
 
@@ -323,7 +490,7 @@ function ChatPage() {
           </h1>
           <p className="text-sm text-base-content/60">
             {chatError ||
-              "Tài khoản Google (Clerk) chưa được hỗ trợ chat trên backend TaMi. Hãy đăng xuất và đăng nhập bằng email / mật khẩu."}
+              "Không thể khởi tạo phiên chat TaMi. Vui lòng đăng nhập lại để tiếp tục."}
           </p>
           <div className="flex gap-2 mt-1">
             <Link to="/" className="btn btn-ghost btn-sm">
@@ -344,6 +511,12 @@ function ChatPage() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-base-100">
+      <NotificationStack
+        items={notifications}
+        onDismiss={dismissNotification}
+        onOpen={handleOpenNotification}
+      />
+
       {/* Sidebar */}
       <aside
         className={`tami-glass w-full md:w-[300px] lg:w-[320px] shrink-0 flex-col border-r border-white/5 ${
@@ -360,20 +533,48 @@ function ChatPage() {
               />
             </Link>
 
-            <button
-              type="button"
-              onClick={() => setFriendsOpen(true)}
-              className="btn btn-ghost btn-sm btn-circle relative"
-              title="Bạn bè"
-              aria-label="Bạn bè"
-            >
-              <UserPlusIcon className="w-5 h-5" />
-              {requests.length > 0 && (
-                <span className="badge badge-error badge-xs absolute -top-1 -right-1">
-                  {requests.length}
-                </span>
-              )}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleTogglePush}
+                className={`btn btn-ghost btn-sm btn-circle ${
+                  notifyPrefs.notifications
+                    ? "text-primary"
+                    : "text-base-content/50"
+                }`}
+                title={
+                  notifyPrefs.notifications
+                    ? "Đang bật thông báo — bấm để tắt"
+                    : "Đang tắt thông báo — bấm để bật"
+                }
+                aria-label={
+                  notifyPrefs.notifications
+                    ? "Tắt thông báo"
+                    : "Bật thông báo"
+                }
+              >
+                {notifyPrefs.notifications ? (
+                  <BellIcon className="w-5 h-5" />
+                ) : (
+                  <BellOffIcon className="w-5 h-5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFriendsOpen(true)}
+                className="btn btn-ghost btn-sm btn-circle relative"
+                title="Bạn bè"
+                aria-label="Bạn bè"
+              >
+                <UserPlusIcon className="w-5 h-5" />
+                {requests.length > 0 && (
+                  <span className="badge badge-error badge-xs absolute -top-1 -right-1">
+                    {requests.length}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
 
           <button
@@ -469,6 +670,7 @@ function ChatPage() {
                 conversation={c}
                 meId={meId}
                 active={idOf(c._id) === idOf(activeId)}
+                unread={unreadByConv[idOf(c._id)] || 0}
                 onClick={() => selectConversation(c._id)}
               />
             ))
@@ -478,7 +680,7 @@ function ChatPage() {
         <div className="flex items-center justify-between gap-1 border-t border-white/5 p-2.5">
           <button
             type="button"
-            onClick={() => setProfileOpen(true)}
+            onClick={() => setSettingsOpen(true)}
             className="flex flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-base-content/70 transition hover:bg-base-300/50 hover:text-base-content"
           >
             <SettingsIcon className="w-4 h-4" />
@@ -503,14 +705,21 @@ function ChatPage() {
       >
         <div className="flex min-w-0 flex-1 flex-col">
         {!activeId ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center p-8">
+          <div className="relative flex-1 flex flex-col items-center justify-center gap-3 overflow-hidden text-center p-8">
+            <span className="pointer-events-none absolute left-[12%] top-[18%] h-44 w-44 animate-pulse rounded-full bg-primary/10 blur-3xl [animation-duration:6s]" />
+            <span className="pointer-events-none absolute bottom-[16%] right-[12%] h-56 w-56 animate-pulse rounded-full bg-info/10 blur-3xl [animation-duration:8s]" />
+
             <img
               src="/LogoTaMi.png"
               alt="TaMi"
-              className="w-20 h-20 rounded-2xl object-contain opacity-90"
+              className="relative w-20 h-20 rounded-2xl object-contain opacity-90"
             />
             <h2 className="text-2xl font-bold">
-              Chào {user?.name?.split(" ").pop() || "bạn"}!
+              {greeting.text},{" "}
+              {user?.name?.split(" ").pop() || "bạn"}!{" "}
+              <span className="inline-block animate-bounce [animation-duration:2.2s]">
+                {greeting.emoji}
+              </span>
             </h2>
             <p className="text-sm text-base-content/60 max-w-sm">
               Chọn một hội thoại bên trái hoặc bắt đầu cuộc
@@ -520,7 +729,7 @@ function ChatPage() {
             <button
               type="button"
               onClick={() => openNewChat("direct")}
-              className="btn btn-primary gap-1 mt-1"
+              className="btn btn-primary gap-1 mt-1 transition hover:scale-[1.02]"
             >
               <PlusIcon className="w-4 h-4" />
               Bắt đầu trò chuyện
@@ -609,10 +818,7 @@ function ChatPage() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setInfoId(activeId);
-                  setInfoOpen(true);
-                }}
+                onClick={() => setInfoOpen(true)}
                 className="btn btn-ghost btn-sm btn-circle"
                 title="Thông tin hội thoại"
               >
@@ -630,7 +836,7 @@ function ChatPage() {
                 <div className="flex flex-col items-center justify-center h-full gap-2 text-center">
                   <MessageSquareIcon className="w-12 h-12 text-base-content/15" />
                   <p className="text-sm text-base-content/50">
-                    Chưa có tin nhắn. Hãy gửi lời chào!
+                    Chưa có tin nhắn. Hãy gửi lời chào 👋
                   </p>
                 </div>
               ) : (
@@ -654,6 +860,7 @@ function ChatPage() {
                         showAvatar={row.showAvatar}
                         showName={row.showName}
                         onImageClick={setLightbox}
+                        onDelete={handleDeleteMessage}
                       />
                     ),
                   )}
@@ -671,9 +878,9 @@ function ChatPage() {
               </div>
             ) : !canSend ? (
               <div className="tami-glass border-t border-white/5 px-4 py-4">
-                {actionError && (
+                {actionErrorMessage && (
                   <p className="mb-2 text-center text-xs text-error">
-                    {actionError}
+                    {actionErrorMessage}
                   </p>
                 )}
 
@@ -704,7 +911,7 @@ function ChatPage() {
                 ) : (
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
                     <p className="text-sm text-base-content/60">
-                      Kết bạn để bắt đầu trò chuyện.
+                      Bạn cần kết bạn với người này để nhắn tin.
                     </p>
                     <button
                       type="button"
@@ -736,9 +943,10 @@ function ChatPage() {
         {/* Panel chi tiết nằm ngay cạnh khung chat */}
         {infoOpen && activeConversation && (
           <ConversationInfoModal
+            key={activeId}
             inline
             open={infoOpen}
-            conversationId={infoId}
+            conversationId={activeId}
             onClose={() => setInfoOpen(false)}
             onLeft={() => setSearchParams({})}
             onOpenChat={handleCreated}
@@ -747,6 +955,7 @@ function ChatPage() {
       </main>
 
       <NewChatModal
+        key={`${newChatOpen ? "open" : "closed"}-${newChatMode}`}
         open={newChatOpen}
         initialMode={newChatMode}
         onClose={() => setNewChatOpen(false)}
@@ -755,14 +964,26 @@ function ChatPage() {
       />
 
       <FriendsModal
+        key={friendsOpen ? "friends-open" : "friends-closed"}
         open={friendsOpen}
         onClose={() => setFriendsOpen(false)}
         onOpenChat={handleCreated}
       />
 
       <ProfileModal
+        key={profileOpen ? "profile-open" : "profile-closed"}
         open={profileOpen}
         onClose={() => setProfileOpen(false)}
+      />
+
+      <SettingsModal
+        key={settingsOpen ? "settings-open" : "settings-closed"}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onEditProfile={() => {
+          setSettingsOpen(false);
+          setProfileOpen(true);
+        }}
       />
 
       <ImageLightbox
