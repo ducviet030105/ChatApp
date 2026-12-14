@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -7,12 +7,13 @@ import {
   MessageSquareIcon,
   SearchIcon,
   UserCheckIcon,
+  UserMinusIcon,
   UserPlusIcon,
   XIcon,
 } from "lucide-react";
 import Modal from "../common/Modal";
 import Avatar from "../common/Avatar";
-import { useChat } from "../../contexts/ChatContext";
+import { useChat } from "../../contexts/chatStore";
 import { idOf } from "../../lib/utils";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -88,6 +89,7 @@ export default function FriendsModal({ open, onClose, onOpenChat }) {
     searchUserByEmail,
     sendFriendRequest,
     respondFriendRequest,
+    unfriend,
     createDirectConversation,
   } = useChat();
 
@@ -98,34 +100,39 @@ export default function FriendsModal({ open, onClose, onOpenChat }) {
   const [searchError, setSearchError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
+  const [confirmFriend, setConfirmFriend] = useState(null);
+  const pendingUnfriendRef = useRef(false);
+  const pollingRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    setTab("friends");
-    setEmail("");
-    setFound(null);
-    setSearching(false);
-    setSearchError("");
-    setBusyId("");
-    setError("");
+    if (!open) return undefined;
     refreshFriends();
     refreshRequests();
+
+    // Backend chưa fan-out sự kiện bạn bè realtime, nên khi mở Bạn bè
+    // poll ngắn để danh sách tự cập nhật khi đối phương hủy kết bạn.
+    const timer = window.setInterval(async () => {
+      // Bỏ qua khi đang chờ server xoá, tránh dòng vừa xoá lạc quan
+      // bị thêm lại trước khi thao tác hoàn tất.
+      if (pendingUnfriendRef.current || pollingRef.current) return;
+      pollingRef.current = true;
+      try {
+        await Promise.all([refreshFriends(), refreshRequests()]);
+      } finally {
+        pollingRef.current = false;
+      }
+    }, 2000);
+
+    return () => window.clearInterval(timer);
   }, [open, refreshFriends, refreshRequests]);
 
   const q = email.trim().toLowerCase();
   const isEmail = EMAIL_RE.test(q);
 
   useEffect(() => {
-    if (!open) return;
-    if (!isEmail) {
-      setFound(null);
-      setSearchError("");
-      setSearching(false);
-      return;
-    }
+    if (!open || !isEmail) return undefined;
 
     let cancelled = false;
-    setSearching(true);
     const timer = setTimeout(async () => {
       try {
         const data = await searchUserByEmail(q);
@@ -146,6 +153,27 @@ export default function FriendsModal({ open, onClose, onOpenChat }) {
       clearTimeout(timer);
     };
   }, [q, isEmail, open, searchUserByEmail]);
+
+  const handleEmailChange = (event) => {
+    const value = event.target.value;
+    setEmail(value);
+
+    if (EMAIL_RE.test(value.trim().toLowerCase())) {
+      setSearching(true);
+      setSearchError("");
+    } else {
+      setFound(null);
+      setSearching(false);
+      setSearchError("");
+    }
+  };
+
+  const handleClearSearch = () => {
+    setEmail("");
+    setFound(null);
+    setSearching(false);
+    setSearchError("");
+  };
 
   const handleSend = async (userId) => {
     setBusyId(idOf(userId));
@@ -226,27 +254,55 @@ export default function FriendsModal({ open, onClose, onOpenChat }) {
     }
   };
 
+  const askUnfriend = (friend) => {
+    setError("");
+    setConfirmFriend(friend);
+  };
+
+  const handleUnfriend = async () => {
+    const friend = confirmFriend;
+    const uid = idOf(friend?.id);
+    if (!uid) return;
+    // Đóng hộp thoại và cập nhật danh sách ngay, không chờ server.
+    setConfirmFriend(null);
+    setError("");
+    pendingUnfriendRef.current = true;
+    setFound((prev) =>
+      prev && idOf(prev.id) === uid
+        ? { ...prev, status: "none", requestId: null }
+        : prev,
+    );
+    try {
+      await unfriend(uid);
+    } catch (err) {
+      setError(err?.message || "Không thể hủy kết bạn");
+    } finally {
+      pendingUnfriendRef.current = false;
+    }
+  };
+
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Bạn bè"
-      subtitle={`${friends.length} bạn bè · ${requests.length} lời mời`}
-      wide
-    >
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Bạn bè"
+        subtitle={`${friends.length} bạn bè · ${requests.length} lời mời`}
+        wide
+      >
       <div className="relative mb-3">
         <SearchIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40" />
         <input
           type="text"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={handleEmailChange}
           placeholder="Tìm người dùng bằng email"
           className="input input-bordered w-full rounded-xl bg-base-100 pl-9 pr-9"
         />
         {email && (
           <button
             type="button"
-            onClick={() => setEmail("")}
+            onClick={handleClearSearch}
             className="absolute right-2 top-1/2 -translate-y-1/2 btn btn-ghost btn-xs btn-circle"
             aria-label="Xóa"
           >
@@ -356,6 +412,17 @@ export default function FriendsModal({ open, onClose, onOpenChat }) {
                   )}
                   Nhắn tin
                 </button>
+                <button
+                  type="button"
+                  onClick={() => askUnfriend(f)}
+                  disabled={busyId === idOf(f.id)}
+                  title="Hủy kết bạn"
+                  aria-label={`Hủy kết bạn với ${f.name || "người này"}`}
+                  className="btn btn-error btn-outline btn-xs gap-1"
+                >
+                  <UserMinusIcon className="w-3 h-3" />
+                  Hủy kết bạn
+                </button>
               </div>
             ))}
           </div>
@@ -417,6 +484,53 @@ export default function FriendsModal({ open, onClose, onOpenChat }) {
             ))}
           </div>
         ))}
-    </Modal>
+      </Modal>
+
+      <Modal
+        open={Boolean(confirmFriend)}
+        onClose={() => setConfirmFriend(null)}
+        title="Hủy kết bạn"
+        subtitle="Bạn và người này sẽ không thể nhắn tin cho nhau cho đến khi kết bạn lại."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmFriend(null)}
+              className="btn btn-ghost btn-sm"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={handleUnfriend}
+              className="btn btn-error btn-sm gap-1"
+            >
+              <UserMinusIcon className="w-4 h-4" />
+              Hủy kết bạn
+            </button>
+          </>
+        }
+      >
+        <div className="flex items-center gap-3 rounded-2xl border border-white/5 bg-base-200/50 p-3">
+          <Avatar
+            src={confirmFriend?.avatar}
+            name={confirmFriend?.name}
+            size={48}
+          />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">
+              {confirmFriend?.name || "Người dùng"}
+            </p>
+            <p className="truncate text-xs text-base-content/50">
+              {confirmFriend?.email}
+            </p>
+          </div>
+        </div>
+        <p className="mt-3 text-sm text-base-content/70">
+          Bạn có chắc chắn muốn hủy kết bạn với{" "}
+          <strong>{confirmFriend?.name || "người này"}</strong>?
+        </p>
+      </Modal>
+    </>
   );
 }

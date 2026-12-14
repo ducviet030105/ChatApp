@@ -11,7 +11,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth } from "../contexts/authStore";
 
 function GoogleIcon() {
   return (
@@ -42,7 +42,7 @@ function GoogleIcon() {
  * - Có thể tiếp tục với Google qua Clerk.
  */
 export default function AuthModal({ open, initialMode = "signin", onClose }) {
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, isSignedIn, authError, exchanging } = useAuth();
 
   const [mode, setMode] = useState(initialMode); // "signin" | "signup"
   const [name, setName] = useState("");
@@ -51,18 +51,6 @@ export default function AuthModal({ open, initialMode = "signin", onClose }) {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-
-  // Mỗi lần mở lại thì reset về trạng thái ban đầu
-  useEffect(() => {
-    if (!open) return;
-    setMode(initialMode);
-    setName("");
-    setEmail("");
-    setPassword("");
-    setShowPassword(false);
-    setLoading(false);
-    setError("");
-  }, [open, initialMode]);
 
   // Đóng bằng phím Escape
   useEffect(() => {
@@ -73,6 +61,11 @@ export default function AuthModal({ open, initialMode = "signin", onClose }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
+
+  // Đăng nhập Google (Clerk) thành công -> đóng modal
+  useEffect(() => {
+    if (open && isSignedIn) onClose?.();
+  }, [open, isSignedIn, onClose]);
 
   if (!open) return null;
 
@@ -119,10 +112,20 @@ export default function AuthModal({ open, initialMode = "signin", onClose }) {
   const googleButton = (
     <button
       type="button"
-      className="btn w-full gap-3 rounded-xl border border-white/10 bg-base-100/50 text-sm font-semibold normal-case text-base-content hover:bg-white/5"
+      disabled={exchanging}
+      className="btn w-full gap-3 rounded-xl border border-white/10 bg-base-100/50 text-sm font-semibold normal-case text-base-content hover:bg-white/5 disabled:cursor-wait"
     >
-      <GoogleIcon />
-      Tiếp tục với Google
+      {exchanging ? (
+        <>
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Đang đăng nhập Google...
+        </>
+      ) : (
+        <>
+          <GoogleIcon />
+          Tiếp tục với Google
+        </>
+      )}
     </button>
   );
 
@@ -246,10 +249,10 @@ export default function AuthModal({ open, initialMode = "signin", onClose }) {
               )}
             </label>
 
-            {error && (
+            {(error || authError) && (
               <div className="flex items-start gap-2 rounded-xl border border-error/20 bg-error/10 px-3 py-2 text-sm text-error">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
+                <span>{error || authError}</span>
               </div>
             )}
 

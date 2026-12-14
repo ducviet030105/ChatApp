@@ -36,7 +36,7 @@ export default function Modal({
     if (!open) return null;
     return (
       <aside
-        className="tami-glass absolute inset-y-0 right-0 z-20 flex h-full w-[min(360px,92vw)] shrink-0 flex-col border-l border-white/10 shadow-2xl md:static md:w-[330px] lg:w-[350px]"
+        className="tami-glass tami-panel-in absolute inset-y-0 right-0 z-20 flex h-full w-[min(360px,92vw)] shrink-0 flex-col border-l border-white/10 shadow-2xl md:static md:w-[330px] lg:w-[350px]"
       >
         {header}
         <div className="tami-scroll flex-1 overflow-y-auto p-4">

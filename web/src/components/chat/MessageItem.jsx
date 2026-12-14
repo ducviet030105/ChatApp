@@ -1,6 +1,8 @@
 import {
+  BanIcon,
   DownloadIcon,
   FileTextIcon,
+  Trash2Icon,
 } from "lucide-react";
 import Avatar from "../common/Avatar";
 import {
@@ -41,20 +43,22 @@ export default function MessageItem({
   showAvatar,
   showName,
   onImageClick,
+  onDelete,
 }) {
-  const attachment = message?.attachment || "";
-  const isImage = isImageUrl(attachment);
-  const isFile = Boolean(attachment) && !isImage;
-  const text = message?.content || "";
+  const deleted = Boolean(message?.deleted);
+  const attachment = deleted ? "" : message?.attachment || "";
+  const isImage = !deleted && isImageUrl(attachment);
+  const isFile = !deleted && Boolean(attachment) && !isImage;
+  const text = deleted ? "" : message?.content || "";
   const sender = message?.sender || {};
   const fileLabel = fileNameFromUrl(attachment);
-  const showText = text && !(isFile && text === fileLabel);
+  const showText = !deleted && text && !(isFile && text === fileLabel);
 
   // Tin hệ thống (rời nhóm, bị xóa...) hiển thị như một nhãn ở giữa
   const system = systemText(text);
   if (system) {
     return (
-      <div className="flex justify-center my-1.5">
+      <div className="tami-msg-in flex justify-center my-1.5">
         <span className="rounded-full bg-base-300/50 px-3 py-1 text-center text-[11px] text-base-content/55">
           {system}
         </span>
@@ -64,7 +68,7 @@ export default function MessageItem({
 
   return (
     <div
-      className={`flex gap-2 ${
+      className={`tami-msg-in group flex gap-2 ${
         isMine ? "justify-end" : "justify-start"
       }`}
     >
@@ -80,6 +84,17 @@ export default function MessageItem({
         </div>
       )}
 
+      {isMine && !deleted && onDelete && (
+        <button
+          type="button"
+          onClick={() => onDelete(message)}
+          title="Thu hồi tin nhắn"
+          className="mb-1 self-end rounded-full p-1.5 text-base-content/40 opacity-0 pointer-events-none transition hover:bg-base-300/60 hover:text-error focus:opacity-100 focus:pointer-events-auto group-hover:opacity-100 group-hover:pointer-events-auto max-sm:opacity-100 max-sm:pointer-events-auto"
+        >
+          <Trash2Icon className="w-3.5 h-3.5" />
+        </button>
+      )}
+
       <div
         className={`flex flex-col max-w-[min(72%,40rem)] ${
           isMine ? "items-end" : "items-start"
@@ -93,11 +108,20 @@ export default function MessageItem({
 
         <div
           className={`px-3 py-2 rounded-2xl shadow-sm ${
-            isMine
-              ? "bg-[#2065EC] text-white rounded-br-md shadow-[#2065EC]/20"
-              : "bg-base-300/50 text-base-content/95 rounded-bl-md"
+            deleted
+              ? "bg-base-300/40 text-base-content/50 rounded-br-md border border-dashed border-base-300"
+              : isMine
+                ? "bg-[#2065EC] text-white rounded-br-md shadow-[#2065EC]/20"
+                : "bg-base-300/50 text-base-content/95 rounded-bl-md"
           }`}
         >
+          {deleted && (
+            <p className="flex items-center gap-1.5 text-sm italic">
+              <BanIcon className="w-3.5 h-3.5 shrink-0" />
+              Tin nhắn đã được thu hồi
+            </p>
+          )}
+
           {isImage && (
             <button
               type="button"
@@ -144,7 +168,7 @@ export default function MessageItem({
 
           <p
             className={`text-[10px] mt-1 text-right ${
-              isMine
+              isMine && !deleted
                 ? "text-white/75"
                 : "text-base-content/50"
             }`}

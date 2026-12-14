@@ -1,13 +1,12 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useAuth } from "./AuthContext";
+import { useAuth } from "./authStore";
+import { ChatContext } from "./chatStore";
 import {
   connectSocket,
   disconnectSocket,
@@ -15,9 +14,13 @@ import {
   getSocket,
   request,
 } from "../lib/chatSocket";
-import { idOf } from "../lib/utils";
-
-const ChatContext = createContext(null);
+import { idOf, isImageUrl } from "../lib/utils";
+import {
+  getNotifyPrefs,
+  playNotificationSound,
+  setUnreadTitle,
+  showBrowserNotification,
+} from "../lib/notify";
 
 const activityTime = (c) =>
   new Date(
@@ -28,8 +31,18 @@ const sortByRecent = (list) =>
   [...list].sort((a, b) => activityTime(b) - activityTime(a));
 
 const GOOGLE_NOTICE =
-  "Tài khoản Google (Clerk) chưa được hỗ trợ chat trên backend TaMi. " +
-  "Hãy đăng xuất và đăng nhập bằng email / mật khẩu để dùng chat.";
+  "Không thể khởi tạo phiên chat TaMi. " +
+  "Vui lòng đăng nhập lại để tiếp tục.";
+
+const messagePreview = (msg) => {
+  const content = String(msg?.content || "").trim();
+  if (content) return content;
+  const attachment = msg?.attachment || "";
+  if (attachment) {
+    return isImageUrl(attachment) ? "Đã gửi một ảnh" : "Đã gửi một tệp";
+  }
+  return "Tin nhắn mới";
+};
 
 export function ChatProvider({ children }) {
   const { isSignedIn, isJwt, getToken, user, updateToken } = useAuth();
@@ -44,6 +57,8 @@ export function ChatProvider({ children }) {
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [chatError, setChatError] = useState("");
   const [conversationVersion, setConversationVersion] = useState(0);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadByConv, setUnreadByConv] = useState({});
 
   const userRef = useRef(user);
   useEffect(() => {
@@ -59,6 +74,15 @@ export function ChatProvider({ children }) {
   // Những hội thoại đã từng tải tin nhắn (tránh fetch lại vô hạn)
   const loadedRef = useRef(new Set());
 
+  // Hội thoại đang mở + các id lời mời kết bạn đã biết (để phát hiện lời mời mới)
+  const activeConvRef = useRef("");
+  const knownRequestIdsRef = useRef(new Set());
+  const requestsInitRef = useRef(false);
+  const requestsSigRef = useRef("");
+  // Những user đang được hủy kết bạn: tạm dừng poll trạng thái để UI
+  // không nhảy về "friend" trong lúc server đang xử lý.
+  const unfriendPendingRef = useRef(new Set());
+
   const getTokenRef = useRef(getToken);
   useEffect(() => {
     getTokenRef.current = getToken;
@@ -68,6 +92,126 @@ export function ChatProvider({ children }) {
     () => setConversationVersion((v) => v + 1),
     [],
   );
+
+  // Đánh dấu 1 tin nhắn đã bị thu hồi (đồng bộ state tin nhắn + preview hội thoại)
+  const markMessageDeleted = useCallback((messageId, conversationId) => {
+    const mid = idOf(messageId);
+    if (!mid) return;
+    const targetCid = conversationId ? idOf(conversationId) : "";
+
+    setMessagesByConv((prev) => {
+      let changed = false;
+      const next = {};
+      Object.entries(prev).forEach(([cid, list]) => {
+        if (targetCid && cid !== targetCid) {
+          next[cid] = list;
+          return;
+        }
+        next[cid] = list.map((m) => {
+          if (idOf(m.id) !== mid) return m;
+          changed = true;
+          return { ...m, deleted: true, content: "", attachment: null };
+        });
+      });
+      return changed ? next : prev;
+    });
+
+    setConversations((prev) =>
+      prev.map((c) => {
+        const lm = c?.lastMessage;
+        if (idOf(lm?.id ?? lm?._id) !== mid) return c;
+        return {
+          ...c,
+          lastMessage: { ...lm, content: "", attachment: null, deleted: true },
+        };
+      }),
+    );
+  }, []);
+
+  // Thông báo nổi cho tin nhắn mới / lời mời kết bạn
+  const pushNotification = useCallback((notif) => {
+    // Người dùng đã tắt thông báo trong Cài đặt
+    if (!getNotifyPrefs().notifications) return;
+
+    const id = `n-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const item = { id, ...notif };
+    setNotifications((prev) => [...prev.slice(-3), item]);
+    playNotificationSound();
+
+    if (typeof document !== "undefined") {
+      const away = document.hidden || !document.hasFocus();
+      if (away) {
+        showBrowserNotification({
+          title: item.title,
+          body: item.body,
+          tag: item.conversationId || item.requestId || "tami",
+          onClick: item.onClick,
+        });
+      }
+    }
+
+    window.setTimeout(() => {
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+    }, 8000);
+  }, []);
+
+  const dismissNotification = useCallback((id) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+
+  const markConversationRead = useCallback((conversationId) => {
+    const cid = idOf(conversationId);
+    if (!cid) return;
+    setUnreadByConv((prev) => {
+      if (!prev[cid]) return prev;
+      const next = { ...prev };
+      delete next[cid];
+      return next;
+    });
+  }, []);
+
+  // ChatPage gọi mỗi khi đổi hội thoại đang mở
+  const setActiveConversation = useCallback(
+    (conversationId) => {
+      const cid = idOf(conversationId);
+      activeConvRef.current = cid;
+      if (cid) markConversationRead(cid);
+    },
+    [markConversationRead],
+  );
+
+  const bumpUnread = useCallback((cid) => {
+    if (!cid) return;
+    setUnreadByConv((prev) => ({
+      ...prev,
+      [cid]: (prev[cid] || 0) + 1,
+    }));
+  }, []);
+
+  const unreadTotal = useMemo(
+    () =>
+      Object.values(unreadByConv).reduce(
+        (sum, n) => sum + (Number(n) || 0),
+        0,
+      ),
+    [unreadByConv],
+  );
+
+  // Tiêu đề tab hiển thị số tin chưa đọc
+  useEffect(() => {
+    setUnreadTitle(unreadTotal);
+  }, [unreadTotal]);
+
+  // Quay lại tab đang mở hội thoại nào thì coi như đã đọc hội thoại đó
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const onVisible = () => {
+      if (!document.hidden) markConversationRead(activeConvRef.current);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisible);
+  }, [markConversationRead]);
 
   const refreshConversations = useCallback(async () => {
     if (!getSocket()) {
@@ -101,14 +245,47 @@ export function ChatProvider({ children }) {
     if (!getSocket()) return;
     try {
       const res = await request("getFriendRequests");
-      setRequests(Array.isArray(res.data) ? res.data : []);
+      const list = Array.isArray(res.data) ? res.data : [];
+      const ids = list
+        .map((r) => idOf(r.requestId))
+        .filter(Boolean);
+
+      // Lần tải đầu tiên chỉ ghi nhận, không báo cho lời mời đã có sẵn
+      if (requestsInitRef.current) {
+        const known = knownRequestIdsRef.current;
+        list.forEach((r) => {
+          const rid = idOf(r.requestId);
+          if (!rid || known.has(rid)) return;
+          pushNotification({
+            type: "friend_request",
+            requestId: rid,
+            title: r.user?.name || "Lời mời kết bạn",
+            body: "đã gửi lời mời kết bạn cho bạn",
+            avatar: r.user?.avatar || "",
+            onClick: () => {
+              window.dispatchEvent(new CustomEvent("tami:open-friends"));
+            },
+          });
+        });
+      }
+      knownRequestIdsRef.current = new Set(ids);
+      requestsInitRef.current = true;
+
+      const sig = ids.join(",");
+      if (sig !== requestsSigRef.current) {
+        requestsSigRef.current = sig;
+        setRequests(list);
+      }
     } catch {
       // im lặng
     }
-  }, []);
+  }, [pushNotification]);
 
   // Kết nối socket + đăng ký các event realtime
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect --
+       Đồng bộ state phiên chat với trạng thái đăng nhập (đăng xuất hoặc
+       chưa có JWT) là chủ ý, không phải cascading render. */
     if (!isSignedIn) {
       disconnectSocket();
       loadedRef.current.clear();
@@ -119,6 +296,12 @@ export function ChatProvider({ children }) {
       setMessagesByConv({});
       setMessagesLoading({});
       setFriendStatuses({});
+      setNotifications([]);
+      setUnreadByConv({});
+      activeConvRef.current = "";
+      knownRequestIdsRef.current = new Set();
+      requestsInitRef.current = false;
+      requestsSigRef.current = "";
       setLoadingConversations(false);
       setChatError("");
       return;
@@ -131,9 +314,11 @@ export function ChatProvider({ children }) {
       setChatError(GOOGLE_NOTICE);
       return;
     }
+    /* eslint-enable react-hooks/set-state-in-effect */
 
     let cancelled = false;
     let socket = null;
+    let poll = null;
 
     (async () => {
       const token = await getTokenRef.current();
@@ -183,6 +368,11 @@ export function ChatProvider({ children }) {
         if (!res?.success || !res.data) return;
         const msg = res.data;
         const cid = idOf(msg.conversationId);
+        if (!cid) return;
+
+        const exists = conversationsRef.current.some(
+          (c) => idOf(c._id) === cid,
+        );
 
         setMessagesByConv((prev) => {
           const list = Array.isArray(prev[cid]) ? prev[cid] : [];
@@ -203,6 +393,47 @@ export function ChatProvider({ children }) {
             ),
           ),
         );
+
+        // Tin từ hội thoại chưa có trong danh sách -> tải lại để có tên/avatar
+        if (!exists) refreshConversations();
+
+        // Báo cho người nhận (không báo tin của chính mình)
+        const meId = idOf(userRef.current?._id ?? userRef.current?.id);
+        const senderId = idOf(msg.sender?.id ?? msg.senderId);
+        const fromOther = Boolean(senderId) && senderId !== meId;
+        if (!fromOther) return;
+
+        const visible =
+          typeof document === "undefined" ? true : !document.hidden;
+        const convActive = activeConvRef.current === cid;
+        const readNow = convActive && visible;
+        if (readNow) return;
+
+        const conv = conversationsRef.current.find(
+          (c) => idOf(c._id) === cid,
+        );
+        const isGroup = conv?.type === "group";
+        const senderName = msg.sender?.name || "Ai đó";
+        const preview = messagePreview(msg);
+        const title = isGroup
+          ? conv?.name || "Nhóm"
+          : senderName;
+
+        bumpUnread(cid);
+        pushNotification({
+          type: "message",
+          conversationId: cid,
+          title,
+          body: isGroup ? `${senderName}: ${preview}` : preview,
+          avatar: isGroup ? conv?.avatar || "" : msg.sender?.avatar || "",
+          onClick: () => {
+            window.dispatchEvent(
+              new CustomEvent("tami:open-conversation", {
+                detail: { conversationId: cid },
+              }),
+            );
+          },
+        });
       };
 
       const onConversationUpdated = () => {
@@ -225,6 +456,12 @@ export function ChatProvider({ children }) {
           delete next[cid];
           return next;
         });
+        setUnreadByConv((prev) => {
+          if (!prev[cid]) return prev;
+          const next = { ...prev };
+          delete next[cid];
+          return next;
+        });
         bumpConversationVersion();
       };
       const onFriendRequestReceived = () => refreshRequests();
@@ -242,6 +479,10 @@ export function ChatProvider({ children }) {
         refreshFriends();
         refreshRequests();
       };
+      const onMessageDeleted = (res) => {
+        if (!res?.success || !res.data?.messageId) return;
+        markMessageDeleted(res.data.messageId, res.data.conversationId);
+      };
 
       socket.on("connect", onConnect);
       socket.on("disconnect", onDisconnect);
@@ -251,14 +492,22 @@ export function ChatProvider({ children }) {
       socket.on("conversationUpdated", onConversationUpdated);
       socket.on("addedToConversation", onAdded);
       socket.on("removedFromConversation", onRemoved);
+      socket.on("messageDeleted", onMessageDeleted);
       socket.on("friendRequestReceived", onFriendRequestReceived);
       socket.on("friendStatusChanged", onFriendStatusChanged);
 
       if (socket.connected) onConnect();
+
+      // Dự phòng: backend hiện không đẩy friendRequestReceived tới room user,
+      // nên hỏi lại danh sách lời mời định kỳ để vẫn báo được lời mời mới.
+      poll = window.setInterval(() => {
+        if (socket?.connected) refreshRequests();
+      }, 10000);
     })();
 
     return () => {
       cancelled = true;
+      if (poll) window.clearInterval(poll);
       disconnectSocket();
       setConnected(false);
     };
@@ -269,6 +518,9 @@ export function ChatProvider({ children }) {
     refreshFriends,
     refreshRequests,
     bumpConversationVersion,
+    markMessageDeleted,
+    pushNotification,
+    bumpUnread,
   ]);
 
   // Lấy messages của 1 hội thoại. force=true dùng khi mở lại từ "Tin nhắn mới"
@@ -331,6 +583,23 @@ export function ChatProvider({ children }) {
     [],
   );
 
+  // Thu hồi tin nhắn của chính mình (giống mobile)
+  const deleteMessage = useCallback(
+    async (messageId) => {
+      const mid = idOf(messageId);
+      if (!mid) throw new Error("Thiếu mã tin nhắn");
+      const res = await request("deleteMessage", { messageId: mid });
+      if (res?.success !== false) {
+        markMessageDeleted(
+          res?.data?.messageId || mid,
+          res?.data?.conversationId,
+        );
+      }
+      return res;
+    },
+    [markMessageDeleted],
+  );
+
   const createDirectConversation = useCallback(async (otherUserId) => {
     const u = userRef.current;
     if (!u) throw new Error("Bạn chưa đăng nhập");
@@ -386,13 +655,9 @@ export function ChatProvider({ children }) {
         return res.data;
       }
     } catch {
-      // Nếu không lấy được trạng thái, mặc định coi như chưa kết bạn để
-      // UI không bị treo ở trạng thái "đang kiểm tra".
-      setFriendStatuses((prev) =>
-        prev[idOf(userId)]
-          ? prev
-          : { ...prev, [idOf(userId)]: { status: "none" } },
-      );
+      // Không lấy được trạng thái (mạng chậm/timeout) thì giữ nguyên trạng
+      // thái đã biết. Trước đây gán "none" khiến người đang là bạn bè bị
+      // chặn nhắn tin oan khi backend chậm.
     }
     return null;
   }, []);
@@ -432,6 +697,72 @@ export function ChatProvider({ children }) {
       return res.data;
     },
     [refreshFriends, refreshRequests],
+  );
+
+  // Hủy kết bạn (giống mobile)
+  const unfriend = useCallback(
+    async (userId) => {
+      const uid = idOf(userId);
+      if (!uid) throw new Error("Thiếu người dùng");
+
+      // Cập nhật ngay trên UI, không chờ server: MongoDB Atlas đôi khi mất
+      // 1-2 giây cho thao tác xoá, khiến nút xác nhận quay mãi.
+      const previous = friendStatuses[uid];
+      setFriendStatuses((prev) => ({
+        ...prev,
+        [uid]: { status: "none" },
+      }));
+      setFriends((prev) => prev.filter((f) => idOf(f.id) !== uid));
+
+      // Tạm dừng poll trạng thái của user này trong lúc chờ server, tránh
+      // UI nhảy về "friend" rồi lại "none" gây nhấp nháy.
+      unfriendPendingRef.current.add(uid);
+      try {
+        let res = null;
+        let reqErr = null;
+        try {
+          res = await request("unfriend", { userId: uid }, 12000);
+        } catch (err) {
+          reqErr = err;
+        }
+
+        if (res && res.success !== false) {
+          refreshFriends();
+          refreshRequests();
+          return res;
+        }
+
+        // Server có thể đã xoá nhưng phản hồi bị lỗi/mất: kiểm tra thật.
+        const actual = await fetchFriendStatus(uid).catch(() => null);
+        if (actual && actual.status !== "friend") {
+          refreshFriends();
+          refreshRequests();
+          return { success: true, data: { userId: uid, status: "none" } };
+        }
+
+        // Không xác minh được (mất mạng) → trả lại trạng thái cũ.
+        if (!actual) {
+          setFriendStatuses((prev) => {
+            if (previous) return { ...prev, [uid]: previous };
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+          });
+        }
+        refreshFriends();
+        throw reqErr
+          ? new Error("Máy chủ chưa phản hồi. Bạn thử lại sau.")
+          : new Error(res?.message || "Không thể hủy kết bạn");
+      } finally {
+        unfriendPendingRef.current.delete(uid);
+      }
+    },
+    [fetchFriendStatus, friendStatuses, refreshFriends, refreshRequests],
+  );
+
+  const isUnfriendPending = useCallback(
+    (id) => unfriendPendingRef.current.has(idOf(id)),
+    [],
   );
 
   const getConversationInfo = useCallback(async (conversationId) => {
@@ -492,6 +823,12 @@ export function ChatProvider({ children }) {
         delete next[cid];
         return next;
       });
+      setUnreadByConv((prev) => {
+        if (!prev[cid]) return prev;
+        const next = { ...prev };
+        delete next[cid];
+        return next;
+      });
       refreshConversations();
       bumpConversationVersion();
       return res;
@@ -522,8 +859,15 @@ export function ChatProvider({ children }) {
       conversationVersion,
       chatUnavailable: Boolean(isSignedIn && !isJwt),
       meId: user?._id || user?.id || "",
+      notifications,
+      dismissNotification,
+      unreadByConv,
+      unreadTotal,
+      setActiveConversation,
+      markConversationRead,
       openConversation,
       sendMessage,
+      deleteMessage,
       createDirectConversation,
       createGroup,
       fetchFriendStatus,
@@ -531,6 +875,8 @@ export function ChatProvider({ children }) {
       searchFriendByEmail,
       sendFriendRequest,
       respondFriendRequest,
+      unfriend,
+      isUnfriendPending,
       getConversationInfo,
       addMembers,
       removeMember,
@@ -555,8 +901,15 @@ export function ChatProvider({ children }) {
       isSignedIn,
       isJwt,
       user,
+      notifications,
+      dismissNotification,
+      unreadByConv,
+      unreadTotal,
+      setActiveConversation,
+      markConversationRead,
       openConversation,
       sendMessage,
+      deleteMessage,
       createDirectConversation,
       createGroup,
       fetchFriendStatus,
@@ -564,6 +917,8 @@ export function ChatProvider({ children }) {
       searchFriendByEmail,
       sendFriendRequest,
       respondFriendRequest,
+      unfriend,
+      isUnfriendPending,
       getConversationInfo,
       addMembers,
       removeMember,
@@ -579,10 +934,4 @@ export function ChatProvider({ children }) {
   return (
     <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
   );
-}
-
-export function useChat() {
-  const ctx = useContext(ChatContext);
-  if (!ctx) throw new Error("useChat must be used within <ChatProvider>");
-  return ctx;
 }

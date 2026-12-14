@@ -95,3 +95,60 @@ body {
 .tami-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Hiệu ứng tin nhắn mới xuất hiện nhẹ nhàng */
+@keyframes tami-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tami-msg-in {
+  animation: tami-msg-in 0.2s ease-out both;
+}
+
+/* Hộp thoại bật lên nhẹ nhàng thay vì hiện đột ngột */
+@keyframes tami-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal.modal-open .modal-box {
+  animation: tami-modal-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Panel thông tin trượt vào từ bên phải */
+@keyframes tami-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.tami-panel-in {
+  animation: tami-panel-in 0.18s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tami-msg-in,
+  .modal.modal-open .modal-box,
+  .tami-panel-in {
+    animation: none;
+  }
+}
+

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import Modal from "../common/Modal";
 import Avatar from "../common/Avatar";
-import { useChat } from "../../contexts/ChatContext";
+import { useChat } from "../../contexts/chatStore";
 import { uploadToCloudinary } from "../../lib/cloudinary";
 import { idOf } from "../../lib/utils";
 
@@ -67,50 +67,31 @@ export default function NewChatModal({
   const [selected, setSelected] = useState([]);
   const [groupName, setGroupName] = useState("");
   const [groupFile, setGroupFile] = useState(null);
-  const [groupPreview, setGroupPreview] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open) return;
-    setMode(initialMode);
-    setQuery("");
-    setFound(null);
-    setSearching(false);
-    setSearchError("");
-    setSelected([]);
-    setGroupName("");
-    setGroupFile(null);
-    setGroupPreview("");
-    setCreating(false);
-    setError("");
     refreshFriends();
-  }, [open, initialMode, refreshFriends]);
+  }, [open, refreshFriends]);
+
+  const groupPreview = useMemo(() => {
+    if (!groupFile) return "";
+    return URL.createObjectURL(groupFile);
+  }, [groupFile]);
 
   useEffect(() => {
-    if (!groupFile) {
-      setGroupPreview("");
-      return;
-    }
-    const url = URL.createObjectURL(groupFile);
-    setGroupPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [groupFile]);
+    if (!groupPreview) return undefined;
+    return () => URL.revokeObjectURL(groupPreview);
+  }, [groupPreview]);
 
   const q = query.trim().toLowerCase();
   const isEmail = EMAIL_RE.test(q);
 
   useEffect(() => {
-    if (!open || mode !== "direct") return;
-    if (!isEmail) {
-      setFound(null);
-      setSearchError("");
-      setSearching(false);
-      return;
-    }
+    if (!open || mode !== "direct" || !isEmail) return undefined;
 
     let cancelled = false;
-    setSearching(true);
     const timer = setTimeout(async () => {
       try {
         const data = await searchFriendByEmail(q);
@@ -131,6 +112,20 @@ export default function NewChatModal({
       clearTimeout(timer);
     };
   }, [q, isEmail, open, mode, searchFriendByEmail]);
+
+  const handleQueryChange = (event) => {
+    const value = event.target.value;
+    setQuery(value);
+
+    if (EMAIL_RE.test(value.trim().toLowerCase())) {
+      setSearching(true);
+      setSearchError("");
+    } else {
+      setFound(null);
+      setSearching(false);
+      setSearchError("");
+    }
+  };
 
   const filteredFriends = useMemo(
     () =>
@@ -353,7 +348,7 @@ export default function NewChatModal({
         <input
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={handleQueryChange}
           placeholder="Tìm bạn bè hoặc nhập email"
           className="input input-bordered w-full rounded-xl bg-base-100 pl-9"
         />
