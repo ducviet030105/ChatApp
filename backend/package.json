@@ -9,7 +9,9 @@
     "build": "tsc --noEmit false",
     "serve": "node dist/index.js",
     "test": "tsx --test src/rbac/rbac.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "testRbac": "tsx --test src/rbac/rbac.test.ts",
+    "testUnitest": "vitest run"
   },
   "keywords": [],
   "author": "",

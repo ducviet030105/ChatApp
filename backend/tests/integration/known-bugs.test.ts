@@ -1,8 +1,10 @@
 /**
  * LỖI ĐÃ PHÁT HIỆN TRONG SOURCE (src/) – mỗi test mô tả HÀNH VI ĐÚNG.
  *
- * Dùng `it.fails`: test được tính là PASS khi code vẫn còn lỗi (assertion fail như dự kiến).
- * Sau khi sửa code, test sẽ báo FAIL kiểu "Expect test to fail" ⇒
+ * BUG #1–#4 đã được vá (xem backend/RBAC.md) ⇒ các test này giờ là test hồi quy bình thường (`it`).
+ * BUG #5 (updateProfile không validate) CHƯA được sửa ⇒ vẫn dùng `it.fails`:
+ * test được tính là PASS khi code vẫn còn lỗi (assertion fail như dự kiến).
+ * Khi sửa xong BUG #5, test sẽ báo FAIL kiểu "Expect test to fail" ⇒
  * chỉ cần đổi `it.fails(` thành `it(` để trở thành test hồi quy bình thường.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,7 +24,7 @@ afterAll(async () => {
 const SHORT = 700; // ms – thời gian tối đa chờ server phát event (chỉ test "mong đợi fail" mới phải chờ hết)
 
 describe("BUG #1: không socket nào join room `user:<id>` ⇒ event gửi riêng cho user bị mất", () => {
-  it.fails("SendFriendRequest_NguoiNhanDangOnline_NhanFriendRequestReceived", async () => {
+  it("SendFriendRequest_NguoiNhanDangOnline_NhanFriendRequestReceived", async () => {
     // Arrange
     const [a, b] = [await createUser(), await createUser()];
     const [ca, cb] = [await server.connect(a), await server.connect(b)];
@@ -35,7 +37,7 @@ describe("BUG #1: không socket nào join room `user:<id>` ⇒ event gửi riên
     expect(await received).toBeTruthy();
   });
 
-  it.fails("Unfriend_DoiPhuongDangOnline_NhanFriendStatusChangedNone", async () => {
+  it("Unfriend_DoiPhuongDangOnline_NhanFriendStatusChangedNone", async () => {
     const [a, b] = [await createUser(), await createUser()];
     await makeFriends(a, b);
     const [ca, cb] = [await server.connect(a), await server.connect(b)];
@@ -46,7 +48,7 @@ describe("BUG #1: không socket nào join room `user:<id>` ⇒ event gửi riên
     expect((await received).data.status).toBe("none");
   });
 
-  it.fails("DeleteMessage_NguoiKhacTrongPhong_NhanMessageDeleted", async () => {
+  it("DeleteMessage_NguoiKhacTrongPhong_NhanMessageDeleted", async () => {
     const [a, b] = [await createUser(), await createUser()];
     const conv = await createDirect(a, b);
     const msg = await createMessage(conv._id, a, "sẽ thu hồi");
@@ -55,10 +57,10 @@ describe("BUG #1: không socket nào join room `user:<id>` ⇒ event gửi riên
 
     await emitAwait(ca, "deleteMessage", { messageId: msg._id.toString() });
 
-    expect((await received).messageId).toBe(msg._id.toString());
+    expect((await received).data.messageId).toBe(msg._id.toString());
   });
 
-  it.fails("AddMembers_NguoiVuaDuocThem_NhanAddedToConversation", async () => {
+  it("AddMembers_NguoiVuaDuocThem_NhanAddedToConversation", async () => {
     const [leader, f] = [await createUser(), await createUser()];
     const group = await createGroup({ leader });
     await makeFriends(leader, f);
@@ -70,7 +72,7 @@ describe("BUG #1: không socket nào join room `user:<id>` ⇒ event gửi riên
     expect(await received).toBeTruthy();
   });
 
-  it.fails("RemoveMember_NguoiBiXoa_NhanRemovedFromConversation", async () => {
+  it("RemoveMember_NguoiBiXoa_NhanRemovedFromConversation", async () => {
     const [leader, m] = [await createUser(), await createUser()];
     const group = await createGroup({ leader, members: [m] });
     const [cl, cm] = [await server.connect(leader), await server.connect(m)];
@@ -83,7 +85,7 @@ describe("BUG #1: không socket nào join room `user:<id>` ⇒ event gửi riên
 });
 
 describe("BUG #2: thêm/xóa thành viên không cập nhật room socket (cùng nguyên nhân #1)", () => {
-  it.fails("RemoveMember_NguoiBiXoa_KhongConNhanTinNhanMoiCuaNhom", async () => {
+  it("RemoveMember_NguoiBiXoa_KhongConNhanTinNhanMoiCuaNhom", async () => {
     // Arrange
     const [leader, m] = [await createUser(), await createUser()];
     const group = await createGroup({ leader, members: [m] });
@@ -103,7 +105,7 @@ describe("BUG #2: thêm/xóa thành viên không cập nhật room socket (cùng
     await noMsg;
   });
 
-  it.fails("AddMembers_NguoiVuaDuocThem_NhanTinNhanMoiKhongCanKetNoiLai", async () => {
+  it("AddMembers_NguoiVuaDuocThem_NhanTinNhanMoiKhongCanKetNoiLai", async () => {
     const [leader, f] = [await createUser(), await createUser()];
     const group = await createGroup({ leader });
     const gid = group._id.toString();
@@ -123,7 +125,7 @@ describe("BUG #2: thêm/xóa thành viên không cập nhật room socket (cùng
 });
 
 describe("BUG #3: newMessage tin vào `data.sender.id` do client gửi (giả mạo người gửi)", () => {
-  it.fails("NewMessage_ClientKhaiSenderLaNguoiKhac_SenderLaNguoiDangDangNhap", async () => {
+  it("NewMessage_ClientKhaiSenderLaNguoiKhac_SenderLaNguoiDangDangNhap", async () => {
     // Arrange
     const [a, b] = [await createUser(), await createUser()];
     const conv = await createDirect(a, b);
@@ -142,7 +144,7 @@ describe("BUG #3: newMessage tin vào `data.sender.id` do client gửi (giả m�
 });
 
 describe("BUG #4: không kiểm tra thành viên khi gửi/đọc tin nhắn", () => {
-  it.fails("NewMessage_NguoiNgoaiCuocTroChuyen_KhongDuocLuuDB", async () => {
+  it("NewMessage_NguoiNgoaiCuocTroChuyen_KhongDuocLuuDB", async () => {
     // Arrange
     const [a, b, outsider] = [await createUser(), await createUser(), await createUser()];
     const conv = await createDirect(a, b);
@@ -160,7 +162,7 @@ describe("BUG #4: không kiểm tra thành viên khi gửi/đọc tin nhắn", (
     expect(await Message.countDocuments({ conversationId: conv._id })).toBe(0);
   });
 
-  it.fails("GetMessages_NguoiNgoaiCuocTroChuyen_BiTuChoi", async () => {
+  it("GetMessages_NguoiNgoaiCuocTroChuyen_BiTuChoi", async () => {
     const [a, b, outsider] = [await createUser(), await createUser(), await createUser()];
     const conv = await createDirect(a, b);
     await createMessage(conv._id, a, "riêng tư");
