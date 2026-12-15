@@ -4,12 +4,13 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@clerk/expo": "^4.17.1",
-    "@expo/ui": "~58.1.1",
+    "@expo/ui": "~58.1.2",
     "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@tanstack/react-query": "^5.108.0",
     "axios": "^1.21.1",
-    "expo": "~58.1.2",
+    "encodeurl": "^1.0.2",
+    "expo": "~58.1.3",
     "expo-auth-session": "~58.0.20",
     "expo-blur": "~58.0.6",
     "expo-constants": "~58.0.16",
@@ -23,7 +24,7 @@
     "expo-image-picker": "~58.0.10",
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.17",
-    "expo-router": "~58.0.35",
+    "expo-router": "~58.1.0",
     "expo-secure-store": "~58.0.4",
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.6",
@@ -32,6 +33,7 @@
     "expo-web-browser": "~58.1.0",
     "jwt-decode": "^4.0.0",
     "moment": "^2.31.0",
+    "on-finished": "^2.4.2",
     "phosphor-react-native": "^3.0.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -44,7 +46,8 @@
     "react-native-svg": "15.16.0",
     "react-native-web": "^0.21.4",
     "react-native-worklets": "0.13.0",
-    "socket.io-client": "^4.8.4"
+    "socket.io-client": "^4.8.4",
+    "unpipe": "^1.0.0"
   },
   "devDependencies": {
     "@react-native/jest-preset": "^0.88.2",
