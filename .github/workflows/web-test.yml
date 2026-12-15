@@ -1,8 +1,8 @@
 name: CI - Web Test
 
 on:
-  push: { branches: [main], paths: ["web/**"] }
-  pull_request: { branches: [main], paths: ["web/**"] }
+  push: { branches: [master], paths: ["web/**"] }
+  pull_request: { branches: [master], paths: ["web/**"] }
 
 jobs:
   test:
