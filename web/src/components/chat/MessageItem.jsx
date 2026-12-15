@@ -1,9 +1,4 @@
-import {
-  BanIcon,
-  DownloadIcon,
-  FileTextIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { BanIcon, FileTextIcon, Trash2Icon } from "lucide-react";
 import Avatar from "../common/Avatar";
 import {
   fileNameFromUrl,
@@ -42,6 +37,7 @@ export default function MessageItem({
   isGroup,
   showAvatar,
   showName,
+  showTime = true,
   onImageClick,
   onDelete,
 }) {
@@ -53,6 +49,7 @@ export default function MessageItem({
   const sender = message?.sender || {};
   const fileLabel = fileNameFromUrl(attachment);
   const showText = !deleted && text && !(isFile && text === fileLabel);
+  const timeLabel = showTime ? formatClock(message?.createdAt) : "";
 
   // Tin hệ thống (rời nhóm, bị xóa...) hiển thị như một nhãn ở giữa
   const system = systemText(text);
@@ -66,20 +63,21 @@ export default function MessageItem({
     );
   }
 
+  const bubbleShape =
+    "rounded-[20px] px-3.5 py-2.5 text-[15px] leading-relaxed";
+  const mineBubble = "bg-[#1E88E5] text-white";
+  const otherBubble = "bg-[#262626] text-[#F5F5F5]";
+
   return (
     <div
       className={`tami-msg-in group flex gap-2 ${
         isMine ? "justify-end" : "justify-start"
       }`}
     >
-      {!isMine && (
+      {!isMine && isGroup && (
         <div className="w-8 shrink-0 self-end">
           {showAvatar ? (
-            <Avatar
-              src={sender.avatar}
-              name={sender.name}
-              size={32}
-            />
+            <Avatar src={sender.avatar} name={sender.name} size={32} />
           ) : null}
         </div>
       )}
@@ -96,86 +94,93 @@ export default function MessageItem({
       )}
 
       <div
-        className={`flex flex-col max-w-[min(72%,40rem)] ${
+        className={`flex max-w-[min(78%,38rem)] flex-col ${
           isMine ? "items-end" : "items-start"
         }`}
       >
         {isGroup && !isMine && showName && (
-          <span className="text-[11px] text-base-content/50 mb-0.5 px-1">
+          <span className="mb-0.5 px-1 text-[11px] text-white/55">
             {sender.name || "Người dùng"}
           </span>
         )}
 
-        <div
-          className={`px-3 py-2 rounded-2xl shadow-sm ${
-            deleted
-              ? "bg-base-300/40 text-base-content/50 rounded-br-md border border-dashed border-base-300"
-              : isMine
-                ? "bg-[#2065EC] text-white rounded-br-md shadow-[#2065EC]/20"
-                : "bg-base-300/50 text-base-content/95 rounded-bl-md"
-          }`}
-        >
-          {deleted && (
+        {deleted ? (
+          <div
+            className={`${bubbleShape} border border-dashed border-base-300 bg-base-300/40 text-base-content/50`}
+          >
             <p className="flex items-center gap-1.5 text-sm italic">
               <BanIcon className="w-3.5 h-3.5 shrink-0" />
               Tin nhắn đã được thu hồi
             </p>
-          )}
-
-          {isImage && (
-            <button
-              type="button"
-              onClick={() => onImageClick?.(attachment)}
-              className="block mb-1"
-            >
-              <img
-                src={attachment}
-                alt="attachment"
-                loading="lazy"
-                className="max-h-64 max-w-full rounded-xl object-cover bg-base-300/50"
-              />
-            </button>
-          )}
-
-          {isFile && (
+          </div>
+        ) : isFile ? (
+          <div
+            className={`flex w-fit max-w-[min(100%,20rem)] flex-col gap-2 rounded-[20px] px-3 py-2.5 text-white ${
+              isMine ? "bg-[#1E88E5]" : "bg-[#262626]"
+            }`}
+          >
             <a
               href={attachment}
               target="_blank"
               rel="noopener noreferrer"
-              className={`flex items-center gap-2 text-sm rounded-lg px-2 py-1.5 ${
-                isMine
-                  ? "bg-black/10 hover:bg-black/20"
-                  : "bg-base-100/60 hover:bg-base-100"
-              }`}
+              className="flex items-center gap-3 rounded-xl transition hover:opacity-80"
             >
-              <FileTextIcon className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-[15rem]">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20">
+                <FileTextIcon className="h-5 w-5 text-white/90" />
+              </span>
+              <span className="min-w-0 break-words text-[15px] leading-snug text-white/95">
                 {fileLabel}
               </span>
-              <DownloadIcon className="w-4 h-4 shrink-0 opacity-70" />
             </a>
-          )}
-
-          {showText && (
-            <p
-              className={`text-sm whitespace-pre-wrap break-words ${
-                isImage || isFile ? "mt-1" : ""
-              }`}
+            {showText && (
+              <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-white/95">
+                <LinkifiedText text={text} />
+              </p>
+            )}
+          </div>
+        ) : isImage ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onImageClick?.(attachment)}
+              className="block w-fit max-w-[min(72vw,22rem)] overflow-hidden rounded-[18px]"
             >
+              <img
+                src={attachment}
+                alt={fileLabel || "attachment"}
+                loading="lazy"
+                className="block max-h-80 w-auto max-w-full object-contain"
+              />
+            </button>
+            {showText && (
+              <div
+                className={`${bubbleShape} mt-1.5 ${
+                  isMine ? mineBubble : otherBubble
+                }`}
+              >
+                <p className="whitespace-pre-wrap break-words">
+                  <LinkifiedText text={text} />
+                </p>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className={`${bubbleShape} ${isMine ? mineBubble : otherBubble}`}>
+            <p className="whitespace-pre-wrap break-words">
               <LinkifiedText text={text} />
             </p>
-          )}
+          </div>
+        )}
 
-          <p
-            className={`text-[10px] mt-1 text-right ${
-              isMine && !deleted
-                ? "text-white/75"
-                : "text-base-content/50"
+        {showTime && timeLabel && (
+          <span
+            className={`mt-1 px-1 text-[11px] leading-none text-white/45 ${
+              isMine ? "text-right" : "text-left"
             }`}
           >
-            {formatClock(message?.createdAt)}
-          </p>
-        </div>
+            {timeLabel}
+          </span>
+        )}
       </div>
     </div>
   );

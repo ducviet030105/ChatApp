@@ -1,27 +1,9 @@
-import {
-  DownloadIcon,
-  FileTextIcon,
-  XIcon,
-} from "lucide-react";
+import { DownloadIcon, FileTextIcon } from "lucide-react";
 import Modal from "./Modal";
 
 export default function ImageLightbox({ url, onClose }) {
   return (
-    <Modal
-      open={!!url}
-      onClose={onClose}
-      title="Hình ảnh"
-      wide
-      footer={
-        <button
-          type="button"
-          onClick={onClose}
-          className="btn btn-sm gap-1"
-        >
-          <XIcon className="w-4 h-4" /> Đóng
-        </button>
-      }
-    >
+    <Modal open={!!url} onClose={onClose} title="Hình ảnh" wide>
       {url ? (
         <div className="flex flex-col items-center gap-3">
           <img

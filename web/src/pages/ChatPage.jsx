@@ -35,7 +35,7 @@ import SettingsModal from "../components/chat/SettingsModal";
 import { useAuth } from "../contexts/authStore";
 import { useChat } from "../contexts/chatStore";
 import useNotifyPrefs from "../hooks/useNotifyPrefs";
-import { formatDayLabel, idOf } from "../lib/utils";
+import { formatDayLabel, idOf, systemText } from "../lib/utils";
 import {
   installAudioUnlock,
   requestNotificationPermission,
@@ -91,6 +91,20 @@ function buildRows(messages, meId) {
       date.toDateString() === prevDate.toDateString() &&
       date.getTime() - prevDate.getTime() < 5 * 60 * 1000;
 
+    // Chỉ hiện giờ ở tin cuối của một cụm (giống mobile): file card + ảnh
+    // gửi liên tiếp sẽ chỉ có một mốc giờ bên dưới.
+    const next = messages[i + 1];
+    const nextDate = next?.createdAt ? new Date(next.createdAt) : null;
+    const nextIsSystem = Boolean(next && systemText(next.content));
+    const nextSameSender =
+      !nextIsSystem &&
+      next &&
+      senderIdOf(next) === senderIdOf(m) &&
+      date &&
+      nextDate &&
+      date.toDateString() === nextDate.toDateString() &&
+      nextDate.getTime() - date.getTime() < 5 * 60 * 1000;
+
     rows.push({
       type: "msg",
       key: idOf(m.id) || `m-${i}`,
@@ -98,6 +112,7 @@ function buildRows(messages, meId) {
       isMine: senderIdOf(m) === idOf(meId),
       showAvatar: !sameSender,
       showName: !sameSender,
+      showTime: !nextSameSender,
     });
   }
 
@@ -840,7 +855,7 @@ function ChatPage() {
                   </p>
                 </div>
               ) : (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-2.5">
                   {rows.map((row) =>
                     row.type === "day" ? (
                       <div
@@ -859,6 +874,7 @@ function ChatPage() {
                         isGroup={!activeMeta.isDirect}
                         showAvatar={row.showAvatar}
                         showName={row.showName}
+                        showTime={row.showTime}
                         onImageClick={setLightbox}
                         onDelete={handleDeleteMessage}
                       />
