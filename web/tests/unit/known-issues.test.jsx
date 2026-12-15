@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ signUp: vi.fn() }));
-vi.mock("../../src/contexts/AuthContext", () => ({ useAuth: () => ({ signIn: vi.fn(), signUp: h.signUp }) }));
+vi.mock("../../src/contexts/authStore", () => ({ useAuth: () => ({ signIn: vi.fn(), signUp: h.signUp }) }));
 vi.mock("@clerk/clerk-react", () => ({
   SignInButton: ({ children }) => <div>{children}</div>,
   SignUpButton: ({ children }) => <div>{children}</div>,

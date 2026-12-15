@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ signIn: vi.fn(), signUp: vi.fn() }));
-vi.mock("../../../src/contexts/AuthContext", () => ({ useAuth: () => ({ signIn: h.signIn, signUp: h.signUp }) }));
+vi.mock("../../../src/contexts/authStore", () => ({ useAuth: () => ({ signIn: h.signIn, signUp: h.signUp }) }));
 vi.mock("@clerk/clerk-react", () => ({
   SignInButton: ({ children }) => <div data-testid="clerk-signin">{children}</div>,
   SignUpButton: ({ children }) => <div data-testid="clerk-signup">{children}</div>,
@@ -69,16 +69,16 @@ describe("AuthModal – hiển thị", () => {
     expect(passBox()).toHaveAttribute("type", "password");
   });
 
-  it("Open_MoLaiSauKhiDong_ResetCacONhapVaLoi", async () => {
-    // Arrange
-    const { rerender } = render(<AuthModal open initialMode="signin" onClose={() => {}} />);
+  it("Open_MoLaiSauKhiDongVoiKeyMoi_ResetCacONhapVaLoi", async () => {
+    // Arrange: HomePage đổi `key` theo trạng thái đóng/mở nên modal được mount lại (reset state)
+    const { rerender } = render(<AuthModal key="open-1" open initialMode="signin" onClose={() => {}} />);
     await userEvent.type(emailBox(), "a@test.com");
     await userEvent.click(submit("Đăng nhập")); // thiếu mật khẩu ⇒ có lỗi
     expect(screen.getByText("Vui lòng nhập email và mật khẩu.")).toBeInTheDocument();
 
     // Act
-    rerender(<AuthModal open={false} initialMode="signin" onClose={() => {}} />);
-    rerender(<AuthModal open initialMode="signin" onClose={() => {}} />);
+    rerender(<AuthModal key="closed" open={false} initialMode="signin" onClose={() => {}} />);
+    rerender(<AuthModal key="open-2" open initialMode="signin" onClose={() => {}} />);
 
     // Assert
     expect(emailBox()).toHaveValue("");

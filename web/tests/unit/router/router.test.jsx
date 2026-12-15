@@ -3,12 +3,13 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ auth: { isLoaded: true, isSignedIn: false } }));
-vi.mock("../../../src/contexts/AuthContext", () => ({ useAuth: () => h.auth }));
+vi.mock("../../../src/contexts/authStore", () => ({ useAuth: () => h.auth }));
 vi.mock("../../../src/pages/HomePage", () => ({ default: () => <div>TRANG-CHU</div> }));
 vi.mock("../../../src/pages/ChatPage", () => ({ default: () => <div>TRANG-CHAT</div> }));
 vi.mock("../../../src/components/PageLoader", () => ({ default: () => <div>DANG-TAI</div> }));
 
-import AppRouter, { appRoutes } from "../../../src/router";
+import AppRouter from "../../../src/router";
+import { appRoutes } from "../../../src/routes";
 
 const renderAt = (path) =>
   render(

@@ -8,14 +8,20 @@ const h = vi.hoisted(() => ({
   clerkUser: null,
   login: vi.fn(),
   register: vi.fn(),
+  clerkLogin: vi.fn(),
 }));
 vi.mock("@clerk/clerk-react", () => ({
   useAuth: () => h.clerk,
   useUser: () => ({ user: h.clerkUser }),
 }));
-vi.mock("../../../src/services/authService", () => ({ login: h.login, register: h.register }));
+vi.mock("../../../src/services/authService", () => ({
+  login: h.login,
+  register: h.register,
+  clerkLogin: h.clerkLogin,
+}));
 
-import { AuthProvider, useAuth } from "../../../src/contexts/AuthContext";
+import { AuthProvider } from "../../../src/contexts/AuthContext";
+import { useAuth } from "../../../src/contexts/authStore";
 
 const TOKEN_KEY = "tami_token";
 const wrapper = ({ children }) => <AuthProvider>{children}</AuthProvider>;
@@ -113,10 +119,11 @@ describe("AuthProvider – đăng nhập bằng Clerk (Google)", () => {
     };
   });
 
-  it("ClerkDangNhap_KhongCoJwt_AuthTypeClerkVaUserDuocChuanHoa", () => {
+  it("ClerkDangNhap_ChuaDoiJwtTaMi_ChuaTinhLaDangNhapNhungUserDuocChuanHoa", () => {
+    // Chỉ coi là đã đăng nhập khi có JWT TaMi (isSignedIn = isJwt), phiên Clerk mới là bước trung gian
     const { result } = mountAuth();
 
-    expect(result.current).toMatchObject({ isSignedIn: true, isJwt: false, isClerk: true, authType: "clerk" });
+    expect(result.current).toMatchObject({ isSignedIn: false, isJwt: false, isClerk: true, authType: "clerk" });
     expect(result.current.user).toMatchObject({
       id: "clerk_1",
       name: "Nguyen Van A",
@@ -133,6 +140,48 @@ describe("AuthProvider – đăng nhập bằng Clerk (Google)", () => {
   ])("ClerkDangNhap_TenLayTu%s", (_label, over, expected) => {
     h.clerkUser = { ...h.clerkUser, ...over };
     expect(mountAuth().result.current.user.name).toBe(expected);
+  });
+
+  it("ClerkDoiToken_PhienHopLe_GoiClerkLoginVaDangNhapBangJwtTaMi", async () => {
+    // Arrange
+    h.clerk.sessionId = "sess_1";
+    h.clerk.getToken.mockResolvedValue("clerk-token");
+    const jwt = makeUserToken({ id: "u1", name: "Google User", email: "g@test.com" });
+    h.clerkLogin.mockResolvedValue({ success: true, token: jwt });
+
+    // Act
+    const { result } = mountAuth();
+
+    // Assert
+    await waitFor(() => expect(result.current).toMatchObject({ isSignedIn: true, isJwt: true, authType: "jwt" }));
+    expect(h.clerkLogin).toHaveBeenCalledTimes(1);
+    expect(h.clerkLogin).toHaveBeenCalledWith("clerk-token");
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(jwt);
+    expect(result.current.exchanging).toBe(false);
+  });
+
+  it("ClerkDoiToken_BackendTuChoi_BaoAuthErrorVaDangXuatClerk", async () => {
+    h.clerk.sessionId = "sess_1";
+    h.clerk.getToken.mockResolvedValue("clerk-token");
+    h.clerkLogin.mockRejectedValue(new Error("Đăng nhập bằng Google thất bại"));
+
+    const { result } = mountAuth();
+
+    await waitFor(() => expect(result.current.authError).toBe("Đăng nhập bằng Google thất bại"));
+    expect(h.clerk.signOut).toHaveBeenCalledTimes(1);
+    expect(result.current.isSignedIn).toBe(false);
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it("ClerkDoiToken_KhongLayDuocTokenClerk_BaoLoiVaKhongGoiBackend", async () => {
+    h.clerk.sessionId = "sess_1";
+    h.clerk.getToken.mockResolvedValue(null);
+
+    const { result } = mountAuth();
+
+    await waitFor(() => expect(result.current.authError).toBe("Không lấy được phiên đăng nhập Google"));
+    expect(h.clerkLogin).not.toHaveBeenCalled();
+    expect(h.clerk.signOut).toHaveBeenCalledTimes(1);
   });
 
   it("DongThoiCoJwtVaClerk_UuTienJwt", () => {
@@ -267,12 +316,13 @@ describe("getToken", () => {
     expect(await result.current.getToken()).toBe(token);
   });
 
-  it("GetToken_DangNhapClerk_UyQuyenChoClerkGetToken", async () => {
+  it("GetToken_DangNhapClerkChuaDoiJwt_TraNullKhongDungTokenClerk", async () => {
+    // Socket/HTTP của TaMi chỉ chấp nhận JWT backend, không dùng token Clerk
     h.clerk.isSignedIn = true;
     h.clerk.getToken.mockResolvedValue("clerk-token");
     h.clerkUser = { id: "c1", primaryEmailAddress: { emailAddress: "g@test.com" } };
     const { result } = mountAuth();
-    expect(await result.current.getToken()).toBe("clerk-token");
+    expect(await result.current.getToken()).toBeNull();
   });
 
   it("GetToken_ChuaDangNhap_TraNull", async () => {

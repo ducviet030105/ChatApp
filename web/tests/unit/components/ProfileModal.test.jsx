@@ -8,8 +8,8 @@ const h = vi.hoisted(() => ({
   updateProfile: vi.fn(),
   upload: vi.fn(),
 }));
-vi.mock("../../../src/contexts/AuthContext", () => ({ useAuth: () => ({ user: h.user, signOut: h.signOut }) }));
-vi.mock("../../../src/contexts/ChatContext", () => ({ useChat: () => ({ updateProfile: h.updateProfile }) }));
+vi.mock("../../../src/contexts/authStore", () => ({ useAuth: () => ({ user: h.user, signOut: h.signOut }) }));
+vi.mock("../../../src/contexts/chatStore", () => ({ useChat: () => ({ updateProfile: h.updateProfile }) }));
 vi.mock("../../../src/lib/cloudinary", () => ({ uploadToCloudinary: h.upload }));
 
 import ProfileModal from "../../../src/components/chat/ProfileModal";
@@ -129,12 +129,13 @@ describe("ProfileModal", () => {
     expect(h.signOut).toHaveBeenCalledTimes(1);
   });
 
-  it("Open_MoLaiSauKhiSuaDoDang_ResetVeTenHienTai", async () => {
+  it("Open_MoLaiSauKhiSuaDoDangVoiKeyMoi_ResetVeTenHienTai", async () => {
+    // ChatPage đổi `key` theo trạng thái đóng/mở nên modal được mount lại (reset state)
     const { rerender } = renderModal();
     setName("Đang gõ dở");
 
-    rerender(<ProfileModal open={false} onClose={() => {}} />);
-    rerender(<ProfileModal open onClose={() => {}} />);
+    rerender(<ProfileModal key="profile-closed" open={false} onClose={() => {}} />);
+    rerender(<ProfileModal key="profile-open" open onClose={() => {}} />);
 
     expect(nameBox()).toHaveValue("Vux");
   });
