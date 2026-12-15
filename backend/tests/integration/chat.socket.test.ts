@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Conversation from "../../src/modals/Conversation.js";
 import Message from "../../src/modals/Message.js";
-import { createDirect, createGroup, createMessage, createUser, setUpdatedAt } from "../setup/factories.js";
+import { createDirect, createGroup, createMessage, createUser, makeFriends, setUpdatedAt } from "../setup/factories.js";
 import { emitAwait, startSocketServer, waitFor, type SocketTestServer } from "../setup/socketServer.js";
 
 let server: SocketTestServer;
@@ -64,6 +64,8 @@ describe("newConversation", () => {
 
   it("NewConversation_Group_LuuTenCreatedByLaNguoiTaoVaAdminsRong", async () => {
     const [a, b, c] = [await createUser(), await createUser(), await createUser()];
+    await makeFriends(a, b); // tạo nhóm chỉ được kéo bạn bè của người tạo
+    await makeFriends(a, c);
     const ca = await server.connect(a);
 
     const res = await emitAwait(ca, "newConversation", {
@@ -79,11 +81,30 @@ describe("newConversation", () => {
 
   it("NewConversation_NguoiDangOnline_TuJoinRoomCuaCuocTroChuyenMoi", async () => {
     const [a, b] = [await createUser(), await createUser()];
+    await makeFriends(a, b);
     const [ca, cb] = [await server.connect(a), await server.connect(b)];
 
     const res = await emitAwait(ca, "newConversation", { type: "group", name: "G", participants: [a.id, b.id] });
 
     expect(server.io.sockets.sockets.get(cb.id!)!.rooms.has(res.data._id)).toBe(true);
+  });
+
+  it("NewConversation_Group_CoNguoiKhongPhaiBanBe_BiTuChoiVaKhongLuuDB", async () => {
+    // Arrange: a chỉ là bạn của b, KHÔNG phải bạn của c
+    const [a, b, c] = [await createUser(), await createUser(), await createUser()];
+    await makeFriends(a, b);
+    const ca = await server.connect(a);
+
+    // Act
+    const res = await emitAwait(ca, "newConversation", {
+      type: "group",
+      name: "Nhóm có người lạ",
+      participants: [a.id, b.id, c.id],
+    });
+
+    // Assert
+    expect(res).toMatchObject({ success: false, message: "Chỉ có thể thêm bạn bè vào nhóm" });
+    expect(await Conversation.countDocuments()).toBe(0);
   });
 
   it("NewConversation_TypeKhongHopLe_TraSuccessFalseVaKhongLuuDB", async () => {
