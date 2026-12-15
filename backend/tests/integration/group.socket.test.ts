@@ -341,11 +341,18 @@ describe("addMembers", () => {
     expect((await reload(s.gid)).participants.map(String).filter((x: string) => x === f.id)).toHaveLength(1);
   });
 
-  it("AddMembers_ChatDirect_BaoDayKhongPhaiNhom", async () => {
-    const [a, b] = [await createUser(), await createUser()];
+  it("AddMembers_ChatDirect_BiTuChoiVaKhongThemAi", async () => {
+    // Arrange: trong chat 1-1 cả hai đều là Member ⇒ RBAC từ chối (member.add) trước khi kiểm tra loại cuộc trò chuyện
+    const [a, b, f] = [await createUser(), await createUser(), await createUser()];
+    await makeFriends(a, f);
     const direct = await createDirect(a, b);
     const c = await server.connect(a);
-    const res = await emitAwait(c, "addMembers", { conversationId: direct._id.toString(), userIds: [b.id] });
-    expect(res).toMatchObject({ success: false, message: "Đây không phải nhóm" });
+
+    // Act
+    const res = await emitAwait(c, "addMembers", { conversationId: direct._id.toString(), userIds: [f.id] });
+
+    // Assert
+    expect(res).toMatchObject({ success: false, message: "Bạn không có quyền thêm thành viên" });
+    expect((await reload(direct._id)).participants).toHaveLength(2);
   });
 });

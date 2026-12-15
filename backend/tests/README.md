@@ -37,5 +37,5 @@ Lần đầu `mongodb-memory-server` tự tải `mongod`. Nếu mạng chặn: `
 |---|---|
 | `unit/` | Cô lập hoàn toàn (Mock): `utils/token`, `models/*` (validate schema), `controllers/authController` (Mock User/bcrypt/Clerk + Verify), `socket/friendHelpers` |
 | `integration/` | `models.db` (unique index, hook), `auth.http`, `socket.auth`, `user` / `chat` / `friend` / `group` `.socket` |
-| `integration/known-bugs.test.ts` | Lỗi thật của source, viết bằng `it.fails` (xem comment đầu file) |
+| `integration/known-bugs.test.ts` | Test hồi quy cho các lỗi đã phát hiện: BUG #1–#4 đã vá (`it`), BUG #5 còn mở nên dùng `it.fails` (xem comment đầu file) |
 | `setup/` | `env`, `globalSetup` (Mongo), `db`, `factories`, `socketServer` (`emitAwait`, `waitFor`, `expectNoEvent`) |
