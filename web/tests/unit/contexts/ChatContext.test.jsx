@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
   responses: {},
 }));
 
-vi.mock("../../../src/contexts/AuthContext", () => ({ useAuth: () => h.auth }));
+vi.mock("../../../src/contexts/authStore", () => ({ useAuth: () => h.auth }));
 vi.mock("../../../src/lib/chatSocket", () => ({
   connectSocket: h.connectSocket,
   disconnectSocket: h.disconnectSocket,
@@ -23,7 +23,8 @@ vi.mock("../../../src/lib/chatSocket", () => ({
   request: h.request,
 }));
 
-import { ChatProvider, useChat } from "../../../src/contexts/ChatContext";
+import { ChatProvider } from "../../../src/contexts/ChatContext";
+import { useChat } from "../../../src/contexts/chatStore";
 
 const ME = { _id: "me", id: "me", name: "Tôi", avatar: "http://img/me.png" };
 const wrapper = ({ children }) => <ChatProvider>{children}</ChatProvider>;
@@ -63,12 +64,12 @@ describe("ChatProvider – kết nối", () => {
     expect(result.current).toMatchObject({ connected: false, conversations: [], friends: [], requests: [], loadingConversations: false });
   });
 
-  it("Mount_DangNhapGoogleClerk_KhongKetNoiVaBaoChatUnavailable", async () => {
+  it("Mount_DaDangNhapNhungKhongCoJwt_KhongKetNoiVaBaoChatUnavailable", async () => {
     const { result } = await mountChat({ isSignedIn: true, isJwt: false });
 
     expect(h.connectSocket).not.toHaveBeenCalled();
     expect(result.current.chatUnavailable).toBe(true);
-    expect(result.current.chatError).toContain("Google");
+    expect(result.current.chatError).toContain("đăng nhập lại");
     expect(result.current.loadingConversations).toBe(false);
   });
 
@@ -478,7 +479,23 @@ describe("kết bạn", () => {
     expect(result.current.friendStatuses.u2.status).toBe("received");
   });
 
-  it("FetchFriendStatus_ServerLoi_MacDinhNoneDeUIKhongTreo", async () => {
+  it("FetchFriendStatus_ServerLoi_TraNullVaGiuNguyenTrangThaiDaBiet", async () => {
+    // Arrange: đã biết u2 là bạn bè, sau đó lần hỏi lại bị timeout
+    h.responses.getFriendStatus = { success: true, data: { status: "friend" } };
+    const { result } = await mountChat();
+    await act(async () => { await result.current.fetchFriendStatus("u2"); });
+    h.request.mockRejectedValueOnce(new Error("timeout"));
+
+    // Act
+    let data;
+    await act(async () => { data = await result.current.fetchFriendStatus("u2"); });
+
+    // Assert: không gán "none" oan khiến người đang là bạn bị chặn nhắn tin
+    expect(data).toBeNull();
+    expect(result.current.friendStatuses.u2.status).toBe("friend");
+  });
+
+  it("FetchFriendStatus_ServerLoiKhiChuaBietTrangThai_TraNullVaKhongGhiTrangThai", async () => {
     h.request.mockRejectedValueOnce(new Error("timeout"));
     const { result } = await mountChat();
 
@@ -486,7 +503,7 @@ describe("kết bạn", () => {
     await act(async () => { data = await result.current.fetchFriendStatus("u2"); });
 
     expect(data).toBeNull();
-    expect(result.current.friendStatuses.u2).toEqual({ status: "none" });
+    expect(result.current.friendStatuses.u2).toBeUndefined();
   });
 
   it("FetchFriendStatus_KhongCoUserId_TraNullKhongGoiServer", async () => {

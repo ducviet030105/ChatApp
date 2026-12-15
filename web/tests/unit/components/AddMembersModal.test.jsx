@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   chat: { friends: [], addMembers: vi.fn(), refreshFriends: vi.fn() },
 }));
-vi.mock("../../../src/contexts/ChatContext", () => ({ useChat: () => h.chat }));
+vi.mock("../../../src/contexts/chatStore", () => ({ useChat: () => h.chat }));
 
 import AddMembersModal from "../../../src/components/chat/AddMembersModal";
 
