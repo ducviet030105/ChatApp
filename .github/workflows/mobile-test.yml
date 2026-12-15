@@ -1,8 +1,8 @@
 name: CI - Mobile Test
 
 on:
-  push: { branches: [main], paths: ["mobile/**"] }
-  pull_request: { branches: [main], paths: ["mobile/**"] }
+  push: { branches: [master], paths: ["mobile/**"] }
+  pull_request: { branches: [master], paths: ["mobile/**"] }
 
 jobs:
   test:
