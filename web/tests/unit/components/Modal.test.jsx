@@ -80,15 +80,15 @@ describe("ImageLightbox", () => {
     expect(screen.getByText(/Không có ảnh/)).toBeInTheDocument();
   });
 
-  it("Click_NutDongOFooter_GoiOnClose", async () => {
+  it("Click_NutDong_GoiOnClose", async () => {
     const onClose = vi.fn();
     render(<ImageLightbox url="http://cdn/p.png" onClose={onClose} />);
 
-    // có 2 nút "Đóng": dấu X ở header (aria-label) và nút ở footer (chữ)
+    // Lightbox không còn nút "Đóng" ở footer: chỉ còn dấu X ở header (aria-label)
     const buttons = screen.getAllByRole("button", { name: /Đóng/, hidden: true });
-    await userEvent.click(buttons[buttons.length - 1]);
+    await userEvent.click(buttons[0]);
 
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -47,19 +47,25 @@ describe("MessageItem – nội dung", () => {
 
 describe("MessageItem – người gửi", () => {
   it("Render_TinNguoiKhacCoShowAvatar_HienChuCaiDauCuaNguoiGui", () => {
-    renderMsg({ showAvatar: true });
+    // Avatar chỉ hiển thị trong nhóm (isGroup) – chat 1-1 không có cột avatar
+    renderMsg({ isGroup: true, showAvatar: true });
     expect(screen.getByText("B")).toBeInTheDocument();
   });
 
   it("Render_TinNguoiKhacKhongShowAvatar_KhongHienAvatar", () => {
-    renderMsg({ showAvatar: false });
+    renderMsg({ isGroup: true, showAvatar: false });
     expect(screen.queryByText("B")).not.toBeInTheDocument();
   });
 
   it("Render_TinCuaMinh_KhongHienAvatarVaCanPhai", () => {
-    const { container } = renderMsg({ isMine: true });
+    const { container } = renderMsg({ isGroup: true, isMine: true });
     expect(screen.queryByText("B")).not.toBeInTheDocument();
     expect(container.firstChild).toHaveClass("justify-end");
+  });
+
+  it("Render_Chat1v1TinNguoiKhacShowAvatar_KhongHienAvatar", () => {
+    renderMsg({ isGroup: false, showAvatar: true });
+    expect(screen.queryByText("B")).not.toBeInTheDocument();
   });
 
   it("Render_TinNguoiKhacCanTrai", () => {
@@ -94,7 +100,7 @@ describe("MessageItem – đính kèm", () => {
     renderMsg({ message: base({ content: "", attachment: "http://cdn/p.png" }), onImageClick });
 
     // Act
-    await userEvent.click(screen.getByRole("img", { name: "attachment" }));
+    await userEvent.click(screen.getByRole("img", { name: "p.png" }));
 
     // Assert
     expect(onImageClick).toHaveBeenCalledTimes(1);
@@ -103,7 +109,7 @@ describe("MessageItem – đính kèm", () => {
 
   it("Render_AttachmentLaAnhKhongCoOnImageClick_ClickKhongNemLoi", async () => {
     renderMsg({ message: base({ attachment: "http://cdn/p.png" }) });
-    await expect(userEvent.click(screen.getByRole("img", { name: "attachment" }))).resolves.toBeUndefined();
+    await expect(userEvent.click(screen.getByRole("img", { name: "p.png" }))).resolves.toBeUndefined();
   });
 
   it("Render_AttachmentLaTep_HienLinkTenTepMoTabMoi", () => {
