@@ -11,10 +11,16 @@ import {
   connectSocket,
   disconnectSocket,
   emit,
+  emitWithAck,
   getSocket,
   request,
 } from "../lib/chatSocket";
-import { idOf, isImageUrl } from "../lib/utils";
+import {
+  getCallSession,
+  isTerminalCallStatus,
+  markCallState,
+} from "../lib/callState";
+import { idOf, isImageUrl, parseCallMessage } from "../lib/utils";
 import {
   getNotifyPrefs,
   playNotificationSound,
@@ -34,7 +40,16 @@ const GOOGLE_NOTICE =
   "Không thể khởi tạo phiên chat TaMi. " +
   "Vui lòng đăng nhập lại để tiếp tục.";
 
+function markActiveCallState(url, state) {
+  if (!url || !state) return;
+  const existing = getCallSession({ url });
+  if (existing && isTerminalCallStatus(existing.status)) return;
+  markCallState(url, state);
+}
+
 const messagePreview = (msg) => {
+  const call = parseCallMessage(msg?.content);
+  if (call) return call.video ? "Cuộc gọi video" : "Cuộc gọi thoại";
   const content = String(msg?.content || "").trim();
   if (content) return content;
   const attachment = msg?.attachment || "";
@@ -59,6 +74,19 @@ export function ChatProvider({ children }) {
   const [conversationVersion, setConversationVersion] = useState(0);
   const [notifications, setNotifications] = useState([]);
   const [unreadByConv, setUnreadByConv] = useState({});
+  const [incomingCall, setIncomingCall] = useState(null);
+  const incomingCallRef = useRef(null);
+
+  const callListenersRef = useRef(new Set());
+  const emitCallEvent = useCallback((event) => {
+    callListenersRef.current.forEach((listener) => {
+      try {
+        listener(event);
+      } catch {
+        // Một listener lỗi không được làm hỏng luồng socket
+      }
+    });
+  }, []);
 
   const userRef = useRef(user);
   useEffect(() => {
@@ -298,6 +326,8 @@ export function ChatProvider({ children }) {
       setFriendStatuses({});
       setNotifications([]);
       setUnreadByConv({});
+      incomingCallRef.current = null;
+      setIncomingCall(null);
       activeConvRef.current = "";
       knownRequestIdsRef.current = new Set();
       requestsInitRef.current = false;
@@ -484,6 +514,120 @@ export function ChatProvider({ children }) {
         markMessageDeleted(res.data.messageId, res.data.conversationId);
       };
 
+      const onCallIncoming = (res) => {
+        const call = res?.data;
+        if (!call?.callId) return;
+        const meId = idOf(userRef.current?._id ?? userRef.current?.id);
+        if (idOf(call.caller?.id) === meId) return;
+
+        const previousIncoming = incomingCallRef.current;
+        if (previousIncoming && previousIncoming.callId !== call.callId) {
+          emitWithAck("call:decline", {
+            callId: previousIncoming.callId,
+            reason: "busy",
+          }).catch(() => {});
+        } else if (previousIncoming?.callId === call.callId) {
+          emitWithAck("call:ringing", { callId: call.callId }).catch(() => {});
+        }
+
+        markActiveCallState(call.url, call.state || "connecting");
+        incomingCallRef.current = call;
+        setIncomingCall(call);
+        emitCallEvent({ type: "incoming", ...call });
+
+        if (
+          typeof document !== "undefined" &&
+          (document.hidden || !document.hasFocus())
+        ) {
+          const isGroup =
+            call.conversation?.type === "group" ||
+            call.conversationType === "group";
+          showBrowserNotification({
+            title: isGroup
+              ? `Cuộc gọi nhóm: ${call.conversationName || call.conversation?.name || "Nhóm"}`
+              : `Cuộc gọi đến từ ${call.caller?.name || "Người dùng"}`,
+            body:
+              call.video !== false
+                ? "Cuộc gọi video đang đổ chuông"
+                : "Cuộc gọi thoại đang đổ chuông",
+            tag: `call-${call.callId}`,
+            onClick: () => {
+              try {
+                window.focus();
+              } catch {
+                // ignore
+              }
+            },
+          });
+        }
+      };
+
+      const onCallStatus = (res) => {
+        const payload = res?.data;
+        if (!payload?.callId || !payload?.url) return;
+        if (["connecting", "ringing", "ongoing"].includes(payload.state)) {
+          markActiveCallState(payload.url, payload.state);
+        }
+        emitCallEvent({ type: "status", ...payload });
+      };
+
+      const onCallAccepted = (res) => {
+        const payload = res?.data;
+        if (!payload?.callId || !payload?.url) return;
+        markActiveCallState(payload.url, "ongoing");
+        if (incomingCallRef.current?.callId === payload.callId) {
+          incomingCallRef.current = null;
+          setIncomingCall(null);
+        }
+        emitCallEvent({ type: "accepted", ...payload });
+      };
+
+      const onCallDeclined = (res) => {
+        const payload = res?.data;
+        if (!payload?.callId) return;
+        const meId = idOf(userRef.current?._id ?? userRef.current?.id);
+        if (idOf(payload.userId) === meId && payload.url) {
+          markCallState(
+            payload.url,
+            payload.reason === "busy" ? "missed" : "declined",
+          );
+        }
+        emitCallEvent({ type: "declined", ...payload });
+      };
+
+      const onCallEnded = (res) => {
+        const payload = res?.data;
+        if (!payload?.callId || !payload?.url) return;
+        const meId = idOf(userRef.current?._id ?? userRef.current?.id);
+        const isCaller = idOf(payload.callerId) === meId;
+        const declinedByMe =
+          Boolean(payload.declinedBy) && idOf(payload.declinedBy) === meId;
+
+        let localStatus = "ended";
+        if (payload.forTarget) {
+          localStatus = "missed";
+        } else if (
+          payload.reason === "cancelled" ||
+          payload.reason === "timeout"
+        ) {
+          localStatus = isCaller ? "ended" : "missed";
+        } else if (payload.reason === "declined") {
+          localStatus =
+            payload.declineReason === "busy" && declinedByMe
+              ? "missed"
+              : isCaller || declinedByMe
+                ? "declined"
+                : "missed";
+        }
+
+        markCallState(payload.url, localStatus);
+        if (incomingCallRef.current?.callId === payload.callId) {
+          incomingCallRef.current = null;
+          setIncomingCall(null);
+        }
+        emitCallEvent({ type: "ended", ...payload, localStatus });
+      };
+
       socket.on("connect", onConnect);
       socket.on("disconnect", onDisconnect);
       socket.on("connect_error", onConnectError);
@@ -495,6 +639,11 @@ export function ChatProvider({ children }) {
       socket.on("messageDeleted", onMessageDeleted);
       socket.on("friendRequestReceived", onFriendRequestReceived);
       socket.on("friendStatusChanged", onFriendStatusChanged);
+      socket.on("call:incoming", onCallIncoming);
+      socket.on("call:status", onCallStatus);
+      socket.on("call:accepted", onCallAccepted);
+      socket.on("call:declined", onCallDeclined);
+      socket.on("call:ended", onCallEnded);
 
       if (socket.connected) onConnect();
 
@@ -521,6 +670,7 @@ export function ChatProvider({ children }) {
     markMessageDeleted,
     pushNotification,
     bumpUnread,
+    emitCallEvent,
   ]);
 
   // Lấy messages của 1 hội thoại. force=true dùng khi mở lại từ "Tin nhắn mới"
@@ -599,6 +749,76 @@ export function ChatProvider({ children }) {
     },
     [markMessageDeleted],
   );
+
+  // ---------- Signaling cuộc gọi (Socket.IO ack) ----------
+  const startCall = useCallback(async ({ conversationId, url, video = true }) => {
+    const res = await emitWithAck("call:start", {
+      conversationId: idOf(conversationId),
+      url,
+      video: video !== false,
+    });
+    const data = res?.data || null;
+    if (data?.url && data?.state) {
+      markCallState(data.url, data.state);
+    }
+    return data;
+  }, []);
+
+  const ringCall = useCallback(async (callId) => {
+    if (!callId) return null;
+    try {
+      const res = await emitWithAck("call:ringing", { callId });
+      return res?.data || null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const acceptCall = useCallback(async (callId) => {
+    const res = await emitWithAck("call:accept", { callId });
+    const data = res?.data || null;
+    if (data?.url) markCallState(data.url, "ongoing");
+    if (incomingCallRef.current?.callId === callId) {
+      incomingCallRef.current = null;
+      setIncomingCall(null);
+    }
+    return data;
+  }, []);
+
+  const declineCall = useCallback(async (callId, reason = "declined") => {
+    if (!callId) return;
+    if (incomingCallRef.current?.callId === callId) {
+      incomingCallRef.current = null;
+      setIncomingCall(null);
+    }
+    try {
+      await emitWithAck("call:decline", { callId, reason });
+    } catch {
+      // Cuộc gọi có thể đã kết thúc ở phía server
+    }
+  }, []);
+
+  const endCall = useCallback(async (callId) => {
+    if (!callId) return;
+    try {
+      await emitWithAck("call:leave", { callId });
+    } catch {
+      // Bỏ qua: cuộc gọi có thể đã kết thúc
+    }
+  }, []);
+
+  const clearIncomingCall = useCallback(() => {
+    incomingCallRef.current = null;
+    setIncomingCall(null);
+  }, []);
+
+  const subscribeCallEvents = useCallback((listener) => {
+    if (typeof listener !== "function") return () => {};
+    callListenersRef.current.add(listener);
+    return () => {
+      callListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const createDirectConversation = useCallback(async (otherUserId) => {
     const u = userRef.current;
@@ -886,6 +1106,14 @@ export function ChatProvider({ children }) {
       refreshConversations,
       refreshFriends,
       refreshRequests,
+      incomingCall,
+      clearIncomingCall,
+      startCall,
+      ringCall,
+      acceptCall,
+      declineCall,
+      endCall,
+      subscribeCallEvents,
     }),
     [
       connected,
@@ -928,6 +1156,14 @@ export function ChatProvider({ children }) {
       refreshConversations,
       refreshFriends,
       refreshRequests,
+      incomingCall,
+      clearIncomingCall,
+      startCall,
+      ringCall,
+      acceptCall,
+      declineCall,
+      endCall,
+      subscribeCallEvents,
     ],
   );
 

@@ -99,3 +99,14 @@ export function systemText(content) {
     ? value.slice(SYSTEM_PREFIX.length).trim()
     : "";
 }
+
+/** Nhận diện tin nhắn mời gọi do web tạo: "📹/📞 Tham gia cuộc gọi: <url>". */
+export function parseCallMessage(content) {
+  const value = String(content || "").trim();
+  const match = value.match(/^(📹|📞)\s*Tham gia cuộc gọi:\s*(https?:\/\/\S+)$/);
+  if (!match) return null;
+  return {
+    video: match[1] === "📹",
+    url: match[2],
+  };
+}

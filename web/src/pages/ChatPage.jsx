@@ -24,6 +24,8 @@ import {
 import Avatar from "../components/common/Avatar";
 import ImageLightbox from "../components/common/ImageLightbox";
 import ChatComposer from "../components/chat/ChatComposer";
+import CallOverlay from "../components/chat/CallOverlay";
+import IncomingCallModal from "../components/chat/IncomingCallModal";
 import ConversationItem from "../components/chat/ConversationItem";
 import MessageItem from "../components/chat/MessageItem";
 import FriendsModal from "../components/chat/FriendsModal";
@@ -35,6 +37,13 @@ import SettingsModal from "../components/chat/SettingsModal";
 import { useAuth } from "../contexts/authStore";
 import { useChat } from "../contexts/chatStore";
 import useNotifyPrefs from "../hooks/useNotifyPrefs";
+import {
+  getCallSession,
+  markCallConnecting,
+  markCallEnded,
+  markCallOngoing,
+} from "../lib/callState";
+import { buildJitsiUrl, resolveJitsiUrl } from "../lib/jitsi";
 import { formatDayLabel, idOf, systemText } from "../lib/utils";
 import {
   installAudioUnlock,
@@ -143,6 +152,13 @@ function ChatPage() {
     dismissNotification,
     unreadByConv,
     setActiveConversation,
+    incomingCall,
+    startCall,
+    ringCall,
+    acceptCall,
+    declineCall,
+    endCall,
+    subscribeCallEvents,
   } = useChat();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -161,6 +177,7 @@ function ChatPage() {
   });
   const [acting, setActing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeCall, setActiveCall] = useState(null);
   const { prefs: notifyPrefs, updatePrefs: updateNotifyPrefs } =
     useNotifyPrefs();
   const [online, setOnline] = useState(
@@ -168,6 +185,8 @@ function ChatPage() {
   );
 
   const bottomRef = useRef(null);
+  const activeCallRef = useRef(null);
+  const startingCallRef = useRef(false);
 
   const activeConversation = useMemo(
     () =>
@@ -302,6 +321,72 @@ function ChatPage() {
 
   // Nhiều trình duyệt chặn âm thanh cho tới lần tương tác đầu tiên
   useEffect(() => installAudioUnlock(), []);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
+
+  // Lắng nghe tín hiệu cuộc gọi để cập nhật trạng thái/đóng overlay đang mở
+  useEffect(
+    () =>
+      subscribeCallEvents((event) => {
+        const current = activeCallRef.current;
+        if (!current) return;
+        // Chỉ áp dụng tín hiệu cuộc gọi cho phiên có cùng callId;
+        // người tham gia qua bong bóng tin nhắn (callId null) tự quản lý trong Jitsi.
+        const sameCall = Boolean(
+          current.callId && event.callId && event.callId === current.callId,
+        );
+        if (!sameCall) return;
+
+        if (
+          event.type === "status" &&
+          ["connecting", "ringing", "ongoing"].includes(event.state)
+        ) {
+          setActiveCall((prev) =>
+            prev && prev.callId === event.callId
+              ? { ...prev, signalState: event.state }
+              : prev,
+          );
+          return;
+        }
+
+        if (event.type === "accepted") {
+          setActiveCall((prev) =>
+            prev && prev.callId === event.callId
+              ? { ...prev, signalState: "ongoing" }
+              : prev,
+          );
+          return;
+        }
+
+        if (event.type === "ended") {
+          activeCallRef.current = null;
+          setActiveCall((prev) =>
+            prev && prev.callId === event.callId ? null : prev,
+          );
+        }
+      }),
+    [subscribeCallEvents],
+  );
+
+  // Đang ở trong cuộc gọi khác mà có cuộc gọi mới tới -> tự từ chối (bận)
+  useEffect(() => {
+    if (!incomingCall) return;
+    if (!activeCallRef.current) return;
+    declineCall(incomingCall.callId, "busy").catch(() => {});
+  }, [incomingCall, declineCall]);
+
+  // Rời trang khi đang gọi thì kết thúc cuộc gọi phía server
+  useEffect(
+    () => () => {
+      const current = activeCallRef.current;
+      if (current?.callId) endCall(current.callId).catch(() => {});
+      if (current?.key) markCallEnded(current.key);
+      activeCallRef.current = null;
+    },
+    [endCall],
+  );
 
   // Bấm vào thông báo hệ thống (Notification API) -> mở đúng hội thoại/modal
   useEffect(() => {
@@ -447,21 +532,124 @@ function ChatPage() {
     }
   };
 
-  const handleCall = (video) => {
+  const handleCall = async (video) => {
     if (!activeId || !activeMeta) return;
     if (activeMeta.isDirect && activeFriendStatus !== "friend") {
       setActionError("Bạn cần kết bạn với người này để gọi.");
       return;
     }
-    const room = `TaMi-${String(activeId).slice(-8)}-${Date.now().toString(36)}`;
-    const url = `https://meet.jit.si/${room}${
-      video ? "" : "#config.startWithVideoMuted=true"
-    }`;
-    sendMessage(
+    if (activeCallRef.current) {
+      setActionError("Bạn đang trong một cuộc gọi khác.");
+      return;
+    }
+    if (startingCallRef.current) return;
+
+    const url = buildJitsiUrl({ video, conversationId: activeId });
+    const sent = sendMessage(
       activeId,
       `${video ? "📹" : "📞"} Tham gia cuộc gọi: ${url}`,
     );
-    window.open(url, "_blank", "noopener,noreferrer");
+    if (sent === false) {
+      setActionError("Mất kết nối, không thể bắt đầu cuộc gọi.");
+      return;
+    }
+
+    startingCallRef.current = true;
+    markCallConnecting(url);
+    try {
+      const data = await startCall({ conversationId: activeId, url, video });
+      if (!data?.callId) throw new Error("Không thể bắt đầu cuộc gọi");
+      const latestSession = getCallSession({ url });
+      const signalState = ["connecting", "ringing", "ongoing"].includes(
+        latestSession?.status,
+      )
+        ? latestSession.status
+        : data.state || "connecting";
+
+      const nextCall = {
+        key: url,
+        callId: data.callId,
+        conversationId: activeId,
+        url,
+        video,
+        title: activeMeta.name || "",
+        role: "caller",
+        signalState,
+        isGroup: !activeMeta.isDirect,
+      };
+      activeCallRef.current = nextCall;
+      setActiveCall(nextCall);
+    } catch (err) {
+      markCallEnded(url);
+      setActionError(err?.message || "Không thể bắt đầu cuộc gọi.");
+    } finally {
+      startingCallRef.current = false;
+    }
+  };
+
+  const handleJoinCall = ({ url, video, messageId }) => {
+    if (!url) return;
+    if (activeCallRef.current) {
+      setActionError("Bạn đang trong một cuộc gọi khác.");
+      return;
+    }
+    const key = messageId || url;
+    const session = getCallSession({ messageId, url });
+    markCallOngoing(key);
+    const nextCall = {
+      key,
+      callId: session?.callId || null,
+      conversationId: activeId,
+      url: resolveJitsiUrl(url),
+      video: video !== false,
+      title: activeMeta?.name || "",
+      role: "joiner",
+      signalState: "ongoing",
+      isGroup: !activeMeta?.isDirect,
+    };
+    activeCallRef.current = nextCall;
+    setActiveCall(nextCall);
+  };
+
+  const handleAcceptIncoming = async ({ cameraOn, micOn }) => {
+    const call = incomingCall;
+    if (!call?.callId) return;
+    const data = await acceptCall(call.callId);
+    const isGroup =
+      call.conversation?.type === "group" ||
+      call.conversationType === "group";
+    const originalUrl = call.url || data?.url || "";
+    const nextCall = {
+      key: originalUrl,
+      callId: call.callId,
+      conversationId: call.conversationId,
+      url: resolveJitsiUrl(originalUrl),
+      video: call.video !== false,
+      title: isGroup
+        ? call.conversationName || call.conversation?.name || "Nhóm"
+        : call.caller?.name || "Người dùng",
+      role: "receiver",
+      autoStart: true,
+      initialCameraOn: Boolean(cameraOn),
+      initialMicOn: Boolean(micOn),
+      signalState: "ongoing",
+      isGroup,
+    };
+    activeCallRef.current = nextCall;
+    setActiveCall(nextCall);
+  };
+
+  const handleDeclineIncoming = async () => {
+    if (!incomingCall?.callId) return;
+    await declineCall(incomingCall.callId, "declined");
+  };
+
+  const handleCloseCall = () => {
+    const current = activeCallRef.current;
+    activeCallRef.current = null;
+    if (current?.callId) endCall(current.callId).catch(() => {});
+    if (current?.key) markCallEnded(current.key);
+    setActiveCall(null);
   };
 
   const canSend =
@@ -877,6 +1065,8 @@ function ChatPage() {
                         showTime={row.showTime}
                         onImageClick={setLightbox}
                         onDelete={handleDeleteMessage}
+                        onCallAgain={handleCall}
+                        onJoinCall={handleJoinCall}
                       />
                     ),
                   )}
@@ -1006,6 +1196,33 @@ function ChatPage() {
         url={lightbox}
         onClose={() => setLightbox("")}
       />
+
+      {activeCall && (
+        <CallOverlay
+          key={activeCall.key}
+          url={activeCall.url}
+          video={activeCall.video}
+          title={activeCall.title}
+          userName={user?.name}
+          userEmail={user?.email}
+          autoStart={Boolean(activeCall.autoStart)}
+          initialCameraOn={activeCall.initialCameraOn}
+          initialMicOn={activeCall.initialMicOn}
+          signalState={activeCall.signalState}
+          isGroup={Boolean(activeCall.isGroup)}
+          onClose={handleCloseCall}
+        />
+      )}
+
+      {incomingCall && !activeCall && (
+        <IncomingCallModal
+          key={incomingCall.callId}
+          call={incomingCall}
+          onRing={ringCall}
+          onAccept={handleAcceptIncoming}
+          onDecline={handleDeclineIncoming}
+        />
+      )}
     </div>
   );
 }

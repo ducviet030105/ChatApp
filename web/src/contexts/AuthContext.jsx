@@ -8,7 +8,7 @@ import {
 import {
   useAuth as useClerkAuth,
   useUser as useClerkUser,
-} from "@clerk/clerk-react";
+} from "@clerk/react";
 import * as authService from "../services/authService";
 import { decodeJwt } from "../lib/jwt";
 import { AuthContext } from "./authStore";

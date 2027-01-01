@@ -97,6 +97,55 @@ describe("emit", () => {
   });
 });
 
+describe("emitWithAck", () => {
+  it("EmitWithAck_ChuaCoSocket_TuChoiVoiThongBaoChuaKetNoi", async () => {
+    await expect(chatSocket.emitWithAck("call:start", {})).rejects.toThrow(
+      "Socket chưa kết nối",
+    );
+  });
+
+  it("EmitWithAck_ServerAckThanhCong_ResolveDuLieu", async () => {
+    chatSocket.connectSocket("t");
+    socket.emit.mockImplementation((event, payload, ack) => {
+      ack({ success: true, data: { callId: "call-1" } });
+    });
+
+    const res = await chatSocket.emitWithAck("call:start", { a: 1 });
+
+    expect(socket.emit).toHaveBeenCalledWith(
+      "call:start",
+      { a: 1 },
+      expect.any(Function),
+    );
+    expect(res).toEqual({ success: true, data: { callId: "call-1" } });
+  });
+
+  it("EmitWithAck_ServerAckThatBai_TuChoiVoiMessage", async () => {
+    chatSocket.connectSocket("t");
+    socket.emit.mockImplementation((event, payload, ack) => {
+      ack({ success: false, message: "Cuộc gọi đã kết thúc" });
+    });
+
+    await expect(
+      chatSocket.emitWithAck("call:accept", { callId: "c1" }),
+    ).rejects.toThrow("Cuộc gọi đã kết thúc");
+  });
+
+  it("EmitWithAck_KhongCoAck_QuaTimeout_TuChoi", async () => {
+    vi.useFakeTimers();
+    chatSocket.connectSocket("t");
+    socket.emit.mockImplementation(() => {});
+
+    const promise = chatSocket.emitWithAck("call:start", {}, 1000);
+    const assertion = expect(promise).rejects.toThrow(
+      "Hết thời gian chờ phản hồi",
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await assertion;
+    vi.useRealTimers();
+  });
+});
+
 describe("request", () => {
   it("Request_ChuaCoSocket_TuChoiVoiThongBaoChuaKetNoi", async () => {
     await expect(chatSocket.request("getFriends")).rejects.toThrow("Socket chưa kết nối");

@@ -44,6 +44,35 @@ export function emit(event, payload) {
   return true;
 }
 
+/** Gửi event kèm callback ack của Socket.IO (dùng cho signaling cuộc gọi). */
+export function emitWithAck(event, payload, timeout = 8000) {
+  return new Promise((resolve, reject) => {
+    const s = socket;
+    if (!s?.connected) {
+      reject(new Error("Socket chưa kết nối"));
+      return;
+    }
+
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      reject(new Error("Hết thời gian chờ phản hồi"));
+    }, timeout);
+
+    s.emit(event, payload, (res) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (res?.success === false) {
+        reject(new Error(res.message || "Yêu cầu thất bại"));
+        return;
+      }
+      resolve(res);
+    });
+  });
+}
+
 function requestOnce(event, payload, timeout) {
   return new Promise((resolve, reject) => {
     const s = socket;

@@ -55,6 +55,29 @@ describe("ConversationItem – xem trước tin nhắn cuối", () => {
     expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
+  it("Render_TinCuoiLaCuocGoi_HienTheGoiKhongHienUrlDai", () => {
+    renderItem(
+      direct({
+        lastMessage: {
+          content: "📹 Tham gia cuộc gọi: https://meet.jit.si/TaMi-abc#x",
+        },
+      }),
+    );
+    expect(screen.getByText("Cuộc gọi video")).toBeInTheDocument();
+    expect(screen.queryByText(/meet\.jit\.si/)).not.toBeInTheDocument();
+  });
+
+  it("Render_TinCuoiLaGoiThoai_HienCuocGoiThoai", () => {
+    renderItem(
+      direct({
+        lastMessage: {
+          content: "📞 Tham gia cuộc gọi: https://meet.jit.si/TaMi-abc",
+        },
+      }),
+    );
+    expect(screen.getByText("Cuộc gọi thoại")).toBeInTheDocument();
+  });
+
   it("Render_ChuaCoTinNhan_HienChuaCoTinNhan", () => {
     renderItem(direct());
     expect(screen.getByText("Chưa có tin nhắn")).toBeInTheDocument();

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   connectSocket: vi.fn(),
   disconnectSocket: vi.fn(),
   emit: vi.fn(),
+  emitWithAck: vi.fn(),
   getSocket: vi.fn(),
   request: vi.fn(),
   responses: {},
@@ -19,12 +20,14 @@ vi.mock("../../../src/lib/chatSocket", () => ({
   connectSocket: h.connectSocket,
   disconnectSocket: h.disconnectSocket,
   emit: h.emit,
+  emitWithAck: h.emitWithAck,
   getSocket: h.getSocket,
   request: h.request,
 }));
 
 import { ChatProvider } from "../../../src/contexts/ChatContext";
 import { useChat } from "../../../src/contexts/chatStore";
+import { getCallSession } from "../../../src/lib/callState";
 
 const ME = { _id: "me", id: "me", name: "Tôi", avatar: "http://img/me.png" };
 const wrapper = ({ children }) => <ChatProvider>{children}</ChatProvider>;
@@ -274,6 +277,156 @@ describe("ChatProvider – sự kiện realtime", () => {
 
     await waitFor(() => expect(h.request).toHaveBeenCalledWith("getConversations"));
     expect(result.current.conversationVersion).toBeGreaterThan(before);
+  });
+});
+
+describe("ChatProvider – cuộc gọi", () => {
+  const callPayload = (over = {}) => ({
+    callId: "call-1",
+    conversationId: "c1",
+    conversationType: "direct",
+    conversationName: "",
+    url: "https://jitsi.riot.im/TaMi-call-1",
+    video: true,
+    state: "connecting",
+    caller: { id: "u2", name: "Bình", avatar: "" },
+    conversation: { id: "c1", type: "direct", name: "" },
+    targets: [],
+    ...over,
+  });
+
+  beforeEach(() => {
+    localStorage.removeItem("tami:call-sessions");
+  });
+
+  it("CallIncoming_LuuIncomingCallVaLuuPhienDangKetNoi", async () => {
+    const { result } = await mountChat();
+    await connect();
+    const events = [];
+    let unsubscribe = () => {};
+    act(() => {
+      unsubscribe = result.current.subscribeCallEvents((event) =>
+        events.push(event),
+      );
+    });
+
+    await serverSends("call:incoming", {
+      success: true,
+      data: callPayload(),
+    });
+
+    expect(result.current.incomingCall).toMatchObject({
+      callId: "call-1",
+      url: "https://jitsi.riot.im/TaMi-call-1",
+    });
+    expect(
+      getCallSession({ url: "https://jitsi.riot.im/TaMi-call-1" })?.status,
+    ).toBe("connecting");
+    expect(events[0]).toMatchObject({ type: "incoming", callId: "call-1" });
+    act(() => unsubscribe());
+  });
+
+  it("StartCall_GoiEmitWithAckVaCapNhatTrangThaiPhien", async () => {
+    const url = "https://jitsi.riot.im/TaMi-start";
+    h.emitWithAck.mockResolvedValue({
+      success: true,
+      data: callPayload({ callId: "call-2", url, state: "ringing" }),
+    });
+    const { result } = await mountChat();
+
+    let data;
+    await act(async () => {
+      data = await result.current.startCall({
+        conversationId: "c1",
+        url,
+        video: true,
+      });
+    });
+
+    expect(h.emitWithAck).toHaveBeenCalledWith("call:start", {
+      conversationId: "c1",
+      url,
+      video: true,
+    });
+    expect(data.callId).toBe("call-2");
+    expect(getCallSession({ url })?.status).toBe("ringing");
+  });
+
+  it("CallStatusRinging_RoiCallEndedCancelled_CapNhatDungTrangThaiVaDongIncoming", async () => {
+    const url = "https://jitsi.riot.im/TaMi-cancelled";
+    const { result } = await mountChat();
+    await connect();
+
+    await serverSends("call:incoming", {
+      success: true,
+      data: callPayload({ callId: "call-3", url }),
+    });
+    await serverSends("call:status", {
+      success: true,
+      data: {
+        callId: "call-3",
+        conversationId: "c1",
+        url,
+        state: "ringing",
+        callerId: "u2",
+      },
+    });
+    expect(getCallSession({ url })?.status).toBe("ringing");
+
+    await serverSends("call:ended", {
+      success: true,
+      data: {
+        callId: "call-3",
+        conversationId: "c1",
+        url,
+        reason: "cancelled",
+        callerId: "u2",
+        targets: [],
+      },
+    });
+
+    expect(getCallSession({ url })?.status).toBe("missed");
+    expect(result.current.incomingCall).toBeNull();
+  });
+
+  it("AcceptCall_GoiAckXoaIncomingVaDanhDauOngoing", async () => {
+    const url = "https://jitsi.riot.im/TaMi-accept";
+    h.emitWithAck.mockResolvedValue({
+      success: true,
+      data: callPayload({ callId: "call-4", url, state: "ongoing" }),
+    });
+    const { result } = await mountChat();
+    await connect();
+    await serverSends("call:incoming", {
+      success: true,
+      data: callPayload({ callId: "call-4", url }),
+    });
+
+    let data;
+    await act(async () => {
+      data = await result.current.acceptCall("call-4");
+    });
+
+    expect(data.state).toBe("ongoing");
+    expect(h.emitWithAck).toHaveBeenCalledWith("call:accept", {
+      callId: "call-4",
+    });
+    expect(result.current.incomingCall).toBeNull();
+    expect(getCallSession({ url })?.status).toBe("ongoing");
+  });
+
+  it("DeclineCall_XoaIncomingVaGoiAckKemLyDo", async () => {
+    const { result } = await mountChat();
+    await connect();
+
+    await act(async () => {
+      await result.current.declineCall("call-5", "busy");
+    });
+
+    expect(h.emitWithAck).toHaveBeenCalledWith("call:decline", {
+      callId: "call-5",
+      reason: "busy",
+    });
   });
 });
 

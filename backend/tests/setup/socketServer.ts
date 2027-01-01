@@ -96,6 +96,24 @@ export function emitAwait<T = any>(
   });
 }
 
+/** Gửi event có callback ack của Socket.IO (dùng cho signaling cuộc gọi). */
+export function emitAck<T = any>(
+  client: ClientSocket,
+  event: string,
+  payload?: unknown,
+  timeout = 3000,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timeout: không nhận được ack cho "${event}"`));
+    }, timeout);
+    client.emit(event, payload, (res: T) => {
+      clearTimeout(timer);
+      resolve(res);
+    });
+  });
+}
+
 /** Đợi 1 event (đăng ký listener TRƯỚC khi hành động gây ra event). */
 export function waitFor<T = any>(client: ClientSocket, event: string, timeout = 3000): Promise<T> {
   return new Promise<T>((resolve, reject) => {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ signIn: vi.fn(), signUp: vi.fn() }));
 vi.mock("../../../src/contexts/authStore", () => ({ useAuth: () => ({ signIn: h.signIn, signUp: h.signUp }) }));
-vi.mock("@clerk/clerk-react", () => ({
+vi.mock("@clerk/react", () => ({
   SignInButton: ({ children }) => <div data-testid="clerk-signin">{children}</div>,
   SignUpButton: ({ children }) => <div data-testid="clerk-signup">{children}</div>,
 }));

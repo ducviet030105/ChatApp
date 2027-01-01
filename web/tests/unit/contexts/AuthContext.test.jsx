@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
   register: vi.fn(),
   clerkLogin: vi.fn(),
 }));
-vi.mock("@clerk/clerk-react", () => ({
+vi.mock("@clerk/react", () => ({
   useAuth: () => h.clerk,
   useUser: () => ({ user: h.clerkUser }),
 }));

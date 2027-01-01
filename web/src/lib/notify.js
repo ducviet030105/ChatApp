@@ -153,6 +153,60 @@ export function showBrowserNotification({ title, body, tag, onClick }) {
   }
 }
 
+let stopActiveRingtone = null;
+
+/**
+ * Chuông cuộc gọi đến kiểu Messenger: lặp theo nhịp, dừng khi huỷ đăng ký hoặc
+ * khi có cuộc gọi mới. Không cần file âm thanh (dùng Web Audio API).
+ */
+export function playIncomingRingtone() {
+  if (!isBrowser || !getNotifyPrefs().sound) return () => {};
+
+  stopActiveRingtone?.();
+
+  let stopped = false;
+  let interval = null;
+
+  const pulse = () => {
+    if (stopped) return;
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      if (ctx.state === "suspended") ctx.resume();
+      const start = ctx.currentTime;
+      [0, 0.42].forEach((offset, index) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(index === 0 ? 740 : 820, start + offset);
+        gain.gain.setValueAtTime(0.0001, start + offset);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + offset + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start + offset);
+        osc.stop(start + offset + 0.36);
+      });
+    } catch {
+      // Trình duyệt chặn autoplay -> chỉ hiển thị giao diện đổ chuông
+    }
+  };
+
+  pulse();
+  interval = window.setInterval(pulse, 2200);
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (interval) window.clearInterval(interval);
+    interval = null;
+    if (stopActiveRingtone === stop) stopActiveRingtone = null;
+  };
+
+  stopActiveRingtone = stop;
+  return stop;
+}
+
 /** Hiển thị số tin chưa đọc trên tiêu đề tab: "(3) TaMi – Chat Realtime". */
 export function setUnreadTitle(count) {
   if (typeof document === "undefined") return;

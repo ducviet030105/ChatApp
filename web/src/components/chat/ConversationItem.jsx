@@ -4,6 +4,7 @@ import {
   formatConversationTime,
   idOf,
   isImageUrl,
+  parseCallMessage,
   systemText,
 } from "../../lib/utils";
 
@@ -26,16 +27,21 @@ export default function ConversationItem({
     : conversation.name || "Nhóm";
   const avatar = isDirect ? other?.avatar : conversation.avatar;
   const last = conversation.lastMessage;
+  const call = parseCallMessage(last?.content);
 
   const preview = last?.deleted
     ? "Tin nhắn đã được thu hồi"
-    : systemText(last?.content) ||
-      last?.content?.trim() ||
-      (last?.attachment
-        ? isImageUrl(last.attachment)
-          ? "Đã gửi một ảnh"
-          : "Đã gửi một tệp"
-        : "Chưa có tin nhắn");
+    : call
+      ? call.video
+        ? "Cuộc gọi video"
+        : "Cuộc gọi thoại"
+      : systemText(last?.content) ||
+        last?.content?.trim() ||
+        (last?.attachment
+          ? isImageUrl(last.attachment)
+            ? "Đã gửi một ảnh"
+            : "Đã gửi một tệp"
+          : "Chưa có tin nhắn");
 
   return (
     <button

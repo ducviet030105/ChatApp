@@ -1,11 +1,77 @@
-import { BanIcon, FileTextIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  ExternalLinkIcon,
+  FileTextIcon,
+  PhoneIcon,
+  PhoneMissedIcon,
+  PhoneOffIcon,
+  VideoIcon,
+  BanIcon,
+  Trash2Icon,
+} from "lucide-react";
 import Avatar from "../common/Avatar";
+import {
+  onCallSessionChange,
+  resolveCallState,
+} from "../../lib/callState";
 import {
   fileNameFromUrl,
   formatClock,
+  idOf,
   isImageUrl,
+  parseCallMessage,
   systemText,
 } from "../../lib/utils";
+
+const CALL_STATUS = {
+  ringing: {
+    label: "Đang đổ chuông",
+    dot: "bg-emerald-300 animate-pulse",
+    text: "text-emerald-100",
+    iconBox: "bg-white/15",
+  },
+  connecting: {
+    label: "Đang kết nối",
+    dot: "bg-sky-300 animate-pulse",
+    text: "text-sky-100",
+    iconBox: "bg-white/15",
+  },
+  ongoing: {
+    label: "Cuộc gọi đang diễn ra",
+    dot: "bg-emerald-400 animate-pulse",
+    text: "text-emerald-200",
+    iconBox: "bg-white/15",
+    action: "Tham gia",
+    actionClass: "bg-white/20 hover:bg-white/30",
+  },
+  ended: {
+    label: "Cuộc gọi đã kết thúc",
+    dot: "bg-red-400",
+    text: "text-red-200",
+    iconBox: "bg-red-500/25 text-red-200",
+    bubble: "border border-red-400/50 bg-red-500/15 text-red-50",
+    action: "Gọi lại",
+    actionClass: "bg-red-500/25 text-red-50 hover:bg-red-500/35",
+  },
+  missed: {
+    label: "Cuộc gọi bỏ lỡ",
+    dot: "bg-orange-400",
+    text: "text-orange-200",
+    iconBox: "bg-orange-500/25 text-orange-200",
+    bubble: "border border-orange-400/50 bg-orange-500/15 text-orange-50",
+    action: "Gọi lại",
+    actionClass: "bg-orange-500/25 text-orange-50 hover:bg-orange-500/35",
+  },
+  declined: {
+    label: "Cuộc gọi đã bị từ chối",
+    dot: "bg-red-400",
+    text: "text-red-200",
+    iconBox: "bg-red-500/25 text-red-200",
+    bubble: "border border-red-400/50 bg-red-500/15 text-red-50",
+    action: "Gọi lại",
+    actionClass: "bg-red-500/25 text-red-50 hover:bg-red-500/35",
+  },
+};
 
 function LinkifiedText({ text }) {
   const parts = String(text).split(/(https?:\/\/[^\s]+)/g);
@@ -40,6 +106,8 @@ export default function MessageItem({
   showTime = true,
   onImageClick,
   onDelete,
+  onCallAgain,
+  onJoinCall,
 }) {
   const deleted = Boolean(message?.deleted);
   const attachment = deleted ? "" : message?.attachment || "";
@@ -50,6 +118,64 @@ export default function MessageItem({
   const fileLabel = fileNameFromUrl(attachment);
   const showText = !deleted && text && !(isFile && text === fileLabel);
   const timeLabel = showTime ? formatClock(message?.createdAt) : "";
+  const call = !deleted && !attachment ? parseCallMessage(text) : null;
+  const callUrl = call?.url || "";
+  const callMessageId = call ? idOf(message?.id ?? message?._id) : "";
+
+  // Cập nhật trạng thái cuộc gọi theo thời gian và phiên gọi trong web
+  const [now, setNow] = useState(() => Date.now());
+  const [, setSessionVersion] = useState(0);
+  useEffect(() => {
+    if (!callUrl) return undefined;
+    const syncNow = () => setNow(Date.now());
+    const unsubscribe = onCallSessionChange(() =>
+      setSessionVersion((v) => v + 1),
+    );
+    const timer = window.setInterval(syncNow, 5_000);
+    const onVisible = () => {
+      if (typeof document !== "undefined" && !document.hidden) syncNow();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisible);
+    }
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisible);
+      }
+    };
+  }, [callUrl]);
+
+  const callState = call
+    ? resolveCallState({
+        isMine,
+        createdAt: message?.createdAt,
+        url: call.url,
+        messageId: callMessageId,
+        now,
+      })
+    : null;
+  const callStatus = callState
+    ? CALL_STATUS[callState] || CALL_STATUS.ongoing
+    : null;
+  const isOldCall =
+    callState === "ended" ||
+    callState === "missed" ||
+    callState === "declined";
+  const handleJoinCall = () => {
+    if (!call || typeof onJoinCall !== "function") return;
+    onJoinCall({
+      url: call.url,
+      video: call.video,
+      messageId: callMessageId,
+    });
+  };
+  const handleCallAgain = () => {
+    if (call && typeof onCallAgain === "function") {
+      onCallAgain(call.video);
+    }
+  };
 
   // Tin hệ thống (rời nhóm, bị xóa...) hiển thị như một nhãn ở giữa
   const system = systemText(text);
@@ -112,6 +238,109 @@ export default function MessageItem({
               <BanIcon className="w-3.5 h-3.5 shrink-0" />
               Tin nhắn đã được thu hồi
             </p>
+          </div>
+        ) : call ? (
+          <div
+            data-call-state={callState}
+            className={`flex w-fit max-w-[min(100%,21rem)] items-center gap-3 rounded-[20px] px-3.5 py-3 text-white ${
+              callStatus.bubble || (isMine ? mineBubble : otherBubble)
+            }`}
+          >
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${callStatus.iconBox}`}
+            >
+              {callState === "missed" ? (
+                <PhoneMissedIcon className="h-5 w-5" />
+              ) : callState === "ended" || callState === "declined" ? (
+                <PhoneOffIcon className="h-5 w-5" />
+              ) : call.video ? (
+                <VideoIcon className="h-5 w-5" />
+              ) : (
+                <PhoneIcon className="h-5 w-5" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">
+                {isGroup
+                  ? call.video
+                    ? "Cuộc gọi video nhóm"
+                    : "Cuộc gọi thoại nhóm"
+                  : call.video
+                    ? "Cuộc gọi video"
+                    : "Cuộc gọi thoại"}
+              </span>
+              <span
+                className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${callStatus.text}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${callStatus.dot}`}
+                />
+                {callStatus.label}
+              </span>
+            </span>
+            {isOldCall ? (
+              typeof onCallAgain === "function" ? (
+                <button
+                  type="button"
+                  onClick={handleCallAgain}
+                  aria-label={`Gọi lại ${
+                    call.video ? "cuộc gọi video" : "cuộc gọi thoại"
+                  }`}
+                  className={`btn btn-xs shrink-0 gap-1 rounded-full border-0 ${callStatus.actionClass}`}
+                >
+                  {callStatus.action}
+                  {call.video ? (
+                    <VideoIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <PhoneIcon className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : (
+                <a
+                  href={call.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Gọi lại ${
+                    call.video ? "cuộc gọi video" : "cuộc gọi thoại"
+                  }`}
+                  className={`btn btn-xs shrink-0 gap-1 rounded-full border-0 ${callStatus.actionClass}`}
+                >
+                  {callStatus.action}
+                  <ExternalLinkIcon className="h-3.5 w-3.5" />
+                </a>
+              )
+            ) : callState === "ongoing" ? (
+              typeof onJoinCall === "function" ? (
+                <button
+                  type="button"
+                  onClick={handleJoinCall}
+                  aria-label={`${callStatus.action} ${
+                    call.video ? "cuộc gọi video" : "cuộc gọi thoại"
+                  }`}
+                  className={`btn btn-xs shrink-0 gap-1 rounded-full border-0 ${callStatus.actionClass}`}
+                >
+                  {callStatus.action}
+                  {call.video ? (
+                    <VideoIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <PhoneIcon className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : (
+                <a
+                  href={call.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`${callStatus.action} ${
+                    call.video ? "cuộc gọi video" : "cuộc gọi thoại"
+                  }`}
+                  className={`btn btn-xs shrink-0 gap-1 rounded-full border-0 ${callStatus.actionClass}`}
+                >
+                  {callStatus.action}
+                  <ExternalLinkIcon className="h-3.5 w-3.5" />
+                </a>
+              )
+            ) : null}
           </div>
         ) : isFile ? (
           <div

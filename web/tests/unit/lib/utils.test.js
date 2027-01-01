@@ -10,6 +10,7 @@ import {
   idOf,
   isImageUrl,
   isSameDay,
+  parseCallMessage,
   systemText,
 } from "../../../src/lib/utils";
 
@@ -96,6 +97,36 @@ describe("systemText", () => {
     "SystemText_KhongPhaiTinHeThong(%s)_TraChuoiRong",
     (content) => expect(systemText(content)).toBe(""),
   );
+});
+
+describe("parseCallMessage", () => {
+  it("ParseCallMessage_TinGoiVideo_TraDungLoaiVaUrl", () => {
+    expect(
+      parseCallMessage("📹 Tham gia cuộc gọi: https://meet.jit.si/TaMi-abc"),
+    ).toEqual({ video: true, url: "https://meet.jit.si/TaMi-abc" });
+  });
+
+  it("ParseCallMessage_TinGoiThoaiCoHash_TraDungLoaiVaUrl", () => {
+    expect(
+      parseCallMessage(
+        "  📞 Tham gia cuộc gọi: https://meet.jit.si/TaMi-abc#config.startWithVideoMuted=true  ",
+      ),
+    ).toEqual({
+      video: false,
+      url: "https://meet.jit.si/TaMi-abc#config.startWithVideoMuted=true",
+    });
+  });
+
+  it.each([
+    ["văn bản thường", "xin chào"],
+    ["thiếu emoji", "Tham gia cuộc gọi: https://meet.jit.si/x"],
+    ["thiếu url", "📹 Tham gia cuộc gọi:"],
+    ["url không phải http", "📹 Tham gia cuộc gọi: meet.jit.si/x"],
+    ["rỗng", ""],
+    ["null", null],
+  ])("ParseCallMessage_KhongPhaiTinGoi(%s)_TraNull", (_label, input) => {
+    expect(parseCallMessage(input)).toBeNull();
+  });
 });
 
 describe("isSameDay", () => {

@@ -1,9 +1,6 @@
 import axios from "axios";
 
-/**
- * URL backend TaMi (giống mobile).
- * Ưu tiên VITE_AUTH_API_URL, fallback VITE_API_URL / localhost:3001.
- */
+
 const AUTH_URL = (
   import.meta.env.VITE_AUTH_API_URL ||
   import.meta.env.VITE_API_URL ||
