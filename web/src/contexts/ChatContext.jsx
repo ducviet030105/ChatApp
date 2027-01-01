@@ -602,6 +602,7 @@ export function ChatProvider({ children }) {
         const isCaller = idOf(payload.callerId) === meId;
         const declinedByMe =
           Boolean(payload.declinedBy) && idOf(payload.declinedBy) === meId;
+        const existingStatus = getCallSession({ url: payload.url })?.status;
 
         let localStatus = "ended";
         if (payload.forTarget) {
@@ -618,6 +619,16 @@ export function ChatProvider({ children }) {
               : isCaller || declinedByMe
                 ? "declined"
                 : "missed";
+        } else if (payload.reason === "ended") {
+          // Cuộc gọi đã từng ở trạng thái ongoing (có người nghe máy) thì
+          // kết thúc bình thường; ngược lại vẫn là cuộc gọi thất bại.
+          localStatus = existingStatus === "ongoing" ? "completed" : "ended";
+        }
+
+        // Không ghi đè trạng thái cuối đã chốt (bỏ lỡ/từ chối/thành công)
+        // bằng các sự kiện kết thúc đến muộn của cả nhóm.
+        if (existingStatus && isTerminalCallStatus(existingStatus)) {
+          localStatus = existingStatus;
         }
 
         markCallState(payload.url, localStatus);

@@ -3,6 +3,7 @@ import {
   CALL_RING_MS,
   callMessageKey,
   getCallSession,
+  markCallCompleted,
   markCallConnecting,
   markCallDeclined,
   markCallEnded,
@@ -116,6 +117,7 @@ describe("phiên gọi trong localStorage", () => {
   it.each([
     ["ringing", markCallRinging],
     ["connecting", markCallConnecting],
+    ["completed", markCallCompleted],
     ["missed", markCallMissed],
     ["declined", markCallDeclined],
   ])(

@@ -389,6 +389,86 @@ describe("ChatProvider – cuộc gọi", () => {
     expect(result.current.incomingCall).toBeNull();
   });
 
+  it("CallEndedSauKhiDaOngoing_ChuyenThanhCompletedDeHienMauBinhThuong", async () => {
+    const url = "https://jitsi.riot.im/TaMi-completed";
+    const { result } = await mountChat();
+    await connect();
+
+    await serverSends("call:incoming", {
+      success: true,
+      data: callPayload({ callId: "call-6", url }),
+    });
+    await serverSends("call:accepted", {
+      success: true,
+      data: callPayload({
+        callId: "call-6",
+        url,
+        state: "ongoing",
+        userId: "me",
+      }),
+    });
+    expect(getCallSession({ url })?.status).toBe("ongoing");
+
+    await serverSends("call:ended", {
+      success: true,
+      data: {
+        callId: "call-6",
+        conversationId: "c1",
+        url,
+        reason: "ended",
+        callerId: "u2",
+        targets: [],
+      },
+    });
+
+    expect(getCallSession({ url })?.status).toBe("completed");
+    expect(result.current.incomingCall).toBeNull();
+  });
+
+  it("CallEndedMuonCuaNhom_KhongGhiDeTrangThaiMissedDaChot", async () => {
+    const url = "https://jitsi.riot.im/TaMi-group-missed";
+    const { result } = await mountChat();
+    await connect();
+
+    await serverSends("call:incoming", {
+      success: true,
+      data: callPayload({
+        callId: "call-7",
+        url,
+        conversationType: "group",
+        conversation: { id: "g1", type: "group", name: "Nhóm" },
+      }),
+    });
+    await serverSends("call:ended", {
+      success: true,
+      data: {
+        callId: "call-7",
+        conversationId: "g1",
+        url,
+        reason: "timeout",
+        callerId: "u2",
+        forTarget: true,
+        targets: [],
+      },
+    });
+    expect(getCallSession({ url })?.status).toBe("missed");
+
+    await serverSends("call:ended", {
+      success: true,
+      data: {
+        callId: "call-7",
+        conversationId: "g1",
+        url,
+        reason: "ended",
+        callerId: "u2",
+        targets: [],
+      },
+    });
+
+    expect(getCallSession({ url })?.status).toBe("missed");
+    expect(result.current.incomingCall).toBeNull();
+  });
+
   it("AcceptCall_GoiAckXoaIncomingVaDanhDauOngoing", async () => {
     const url = "https://jitsi.riot.im/TaMi-accept";
     h.emitWithAck.mockResolvedValue({

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import MessageItem from "../../../src/components/chat/MessageItem";
 import {
   CALL_RING_MS,
+  markCallCompleted,
   markCallConnecting,
   markCallDeclined,
   markCallOngoing,
@@ -349,6 +350,31 @@ describe("MessageItem – cuộc gọi", () => {
     });
 
     expect(screen.getByText("Đang kết nối")).toBeInTheDocument();
+  });
+
+  it("Render_PhienThanhCongKetThuc_HienMauBinhThuongKhongMauDo", () => {
+    const url = "https://jitsi.riot.im/TaMi-completed";
+    act(() => markCallCompleted(url, NOW.getTime()));
+    const onCallAgain = vi.fn();
+    const { container } = renderMsg({
+      isMine: true,
+      onCallAgain,
+      message: base({
+        id: "call-completed-1",
+        createdAt: NOW.toISOString(),
+        content: `📹 Tham gia cuộc gọi: ${url}`,
+      }),
+    });
+
+    expect(screen.getByText("Cuộc gọi đã kết thúc")).toBeInTheDocument();
+    const bubble = container.querySelector('[data-call-state="completed"]');
+    expect(bubble).toBeInTheDocument();
+    expect(bubble).toHaveClass("bg-[#1E88E5]");
+    expect(bubble).not.toHaveClass("bg-red-500/15");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Gọi lại cuộc gọi video" }),
+    );
+    expect(onCallAgain).toHaveBeenCalledWith(true);
   });
 
   it("Render_PhienBiTuChoi_HienMauDoVaNutGoiLai", () => {

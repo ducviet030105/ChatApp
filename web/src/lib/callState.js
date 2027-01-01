@@ -5,7 +5,8 @@ import { idOf } from "./utils";
  * - "connecting": đang kết nối tới người nhận (offline/chưa đổ chuông)
  * - "ringing": người nhận đang online và đổ chuông
  * - "ongoing": đang trong phiên gọi hoặc vừa gửi/nhận trong CALL_RING_MS
- * - "ended": phiên gọi đã kết thúc, hoặc cuộc gọi cũ của mình
+ * - "completed": cuộc gọi đã kết nối thành công và kết thúc bình thường
+ * - "ended": cuộc gọi kết thúc không thành công (hủy/hết giờ), hoặc cuộc gọi cũ của mình
  * - "missed": cuộc gọi cũ của người khác mà mình chưa tham gia / bỏ lỡ
  * - "declined": cuộc gọi bị từ chối
  */
@@ -15,12 +16,18 @@ export const CALL_SESSION_STATUSES = [
   "connecting",
   "ringing",
   "ongoing",
+  "completed",
   "ended",
   "missed",
   "declined",
 ];
 
-const TERMINAL_STATUSES = new Set(["ended", "missed", "declined"]);
+const TERMINAL_STATUSES = new Set([
+  "completed",
+  "ended",
+  "missed",
+  "declined",
+]);
 const STORAGE_KEY = "tami:call-sessions";
 const EVENT_NAME = "tami:call-session";
 
@@ -94,6 +101,10 @@ export function markCallOngoing(key, at = Date.now()) {
 
 export function markCallEnded(key, at = Date.now()) {
   markCallState(key, "ended", at);
+}
+
+export function markCallCompleted(key, at = Date.now()) {
+  markCallState(key, "completed", at);
 }
 
 export function markCallRinging(key, at = Date.now()) {

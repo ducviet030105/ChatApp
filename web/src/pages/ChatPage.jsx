@@ -39,6 +39,7 @@ import { useChat } from "../contexts/chatStore";
 import useNotifyPrefs from "../hooks/useNotifyPrefs";
 import {
   getCallSession,
+  markCallCompleted,
   markCallConnecting,
   markCallEnded,
   markCallOngoing,
@@ -126,6 +127,15 @@ function buildRows(messages, meId) {
   }
 
   return rows;
+}
+
+function isSuccessfulCall(call) {
+  return Boolean(
+    call &&
+      (call.signalState === "ongoing" ||
+        call.role === "receiver" ||
+        call.role === "joiner"),
+  );
 }
 
 function ChatPage() {
@@ -382,7 +392,10 @@ function ChatPage() {
     () => () => {
       const current = activeCallRef.current;
       if (current?.callId) endCall(current.callId).catch(() => {});
-      if (current?.key) markCallEnded(current.key);
+      if (current?.key) {
+        if (isSuccessfulCall(current)) markCallCompleted(current.key);
+        else markCallEnded(current.key);
+      }
       activeCallRef.current = null;
     },
     [endCall],
@@ -648,7 +661,10 @@ function ChatPage() {
     const current = activeCallRef.current;
     activeCallRef.current = null;
     if (current?.callId) endCall(current.callId).catch(() => {});
-    if (current?.key) markCallEnded(current.key);
+    if (current?.key) {
+      if (isSuccessfulCall(current)) markCallCompleted(current.key);
+      else markCallEnded(current.key);
+    }
     setActiveCall(null);
   };
 

@@ -44,6 +44,14 @@ const CALL_STATUS = {
     action: "Tham gia",
     actionClass: "bg-white/20 hover:bg-white/30",
   },
+  completed: {
+    label: "Cuộc gọi đã kết thúc",
+    dot: "bg-white/60",
+    text: "text-white/75",
+    iconBox: "bg-white/15",
+    action: "Gọi lại",
+    actionClass: "bg-white/20 hover:bg-white/30",
+  },
   ended: {
     label: "Cuộc gọi đã kết thúc",
     dot: "bg-red-400",
@@ -160,6 +168,7 @@ export default function MessageItem({
     ? CALL_STATUS[callState] || CALL_STATUS.ongoing
     : null;
   const isOldCall =
+    callState === "completed" ||
     callState === "ended" ||
     callState === "missed" ||
     callState === "declined";
@@ -251,7 +260,9 @@ export default function MessageItem({
             >
               {callState === "missed" ? (
                 <PhoneMissedIcon className="h-5 w-5" />
-              ) : callState === "ended" || callState === "declined" ? (
+              ) : callState === "ended" ||
+                callState === "completed" ||
+                callState === "declined" ? (
                 <PhoneOffIcon className="h-5 w-5" />
               ) : call.video ? (
                 <VideoIcon className="h-5 w-5" />
