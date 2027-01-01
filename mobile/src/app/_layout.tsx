@@ -3,6 +3,7 @@ import { Stack } from "expo-router";
 import { ClerkProvider } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import AuthProvider from "@/contexts/authContext";
+import NotificationProvider from "@/contexts/notificationContext";
 
 const queryClient = new QueryClient();
 
@@ -17,17 +18,19 @@ export default function RootLayout() {
     <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="(auth)" options={{ animation: "fade" }} />
-            <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
-            <Stack.Screen name="(main)" />
-            <Stack.Screen
-              name="newChat"
-              options={{
-                animation: "slide_from_bottom",
-              }}
-            />
-          </Stack>
+          <NotificationProvider>
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="(auth)" options={{ animation: "fade" }} />
+              <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
+              <Stack.Screen name="(main)" />
+              <Stack.Screen
+                name="newChat"
+                options={{
+                  animation: "slide_from_bottom",
+                }}
+              />
+            </Stack>
+          </NotificationProvider>
         </AuthProvider>
       </QueryClientProvider>
     </ClerkProvider>

@@ -11,7 +11,6 @@ import { DEFAULT_ROLES, PERMISSIONS } from "./permissions.js";
 const table = buildRoleTable(DEFAULT_ROLES);
 const can = (role: string, p: string) => effectivePermissions(table, role).has(p);
 
-// Nhóm: leader=L, admin=A, member=M, người ngoài=X
 const group = {
   type: "group" as const,
   participants: ["L", "A", "M"],
@@ -24,7 +23,7 @@ test("xác định role theo ngữ cảnh cuộc trò chuyện", () => {
   assert.equal(resolveConversationRole(group, "L"), "Leader");
   assert.equal(resolveConversationRole(group, "A"), "Admin");
   assert.equal(resolveConversationRole(group, "M"), "Member");
-  assert.equal(resolveConversationRole(group, "X"), null); // không phải thành viên
+  assert.equal(resolveConversationRole(group, "X"), null); 
   // chat 1-1: người tạo KHÔNG phải Leader
   assert.equal(resolveConversationRole(direct, "L"), "Member");
 });
@@ -57,8 +56,8 @@ test("cấp bậc: Leader > Admin > Member, chặn xoá ngang cấp / cấp trê
   const r = (n: string | null) => roleRank(table, n);
   assert.ok(r("Leader") > r("Admin"));
   assert.ok(r("Admin") > r("Member"));
-  assert.ok(r("Member") > r(null)); // người ngoài thấp nhất
-  assert.ok(!(r("Admin") > r("Admin"))); // admin không xoá được admin
+  assert.ok(r("Member") > r(null)); 
+  assert.ok(!(r("Admin") > r("Admin"))); 
   assert.ok(!(r("Leader") > r("Leader")));
 });
 

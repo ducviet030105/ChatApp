@@ -1,7 +1,3 @@
-/**
- * Danh mục Permission (quy ước "tainguyen.hanhdong" theo tài liệu RBAC, mục 3.3).
- * Đây là NGUỒN DUY NHẤT của các mã quyền: code không được gõ chuỗi quyền rải rác.
- */
 export const PERMISSIONS = {
   CONVERSATION_VIEW: "conversation.view",
   MESSAGE_READ: "message.read",
@@ -37,13 +33,9 @@ export type RoleName = (typeof ROLE_NAMES)[keyof typeof ROLE_NAMES];
 export interface RoleSeed {
   name: string;
   description: string;
-  /** Role cha: kế thừa toàn bộ quyền (Hierarchical RBAC, mục 6.1) */
   parent: string | null;
-  /** Quyền gán TRỰC TIẾP cho role (chưa tính quyền kế thừa) */
   permissions: PermissionCode[];
 }
-
-/** Role mặc định. Leader -> Admin -> Member (kế thừa dần). */
 export const DEFAULT_ROLES: RoleSeed[] = [
   {
     name: ROLE_NAMES.MEMBER,
