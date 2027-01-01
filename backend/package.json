@@ -10,7 +10,7 @@
     "serve": "node dist/index.js",
     "testRbac": "tsx --test src/rbac/rbac.test.ts",
     "typecheck": "tsc --noEmit",
-    "Unitest": "vitest run"
+    "test:unit": "vitest run"
   },
   "keywords": [],
   "author": "",
