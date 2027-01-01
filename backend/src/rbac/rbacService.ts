@@ -17,13 +17,7 @@ import {
 } from "./rbacCore.js";
 import { ForbiddenError, NotFoundError } from "./errors.js";
 
-/* ----------------------------- Seed dữ liệu ----------------------------- */
 
-/**
- * Seed Permission + Role mặc định (mục 5.2), idempotent -> gọi mỗi lần khởi động server.
- * - Permission: upsert theo code.
- * - Role: chỉ tạo khi CHƯA có ($setOnInsert) để không ghi đè phần quyền đã chỉnh trong DB.
- */
 export async function seedRbac(): Promise<void> {
   await Permission.bulkWrite(
     Object.entries(PERMISSION_DESCRIPTIONS).map(([code, description]) => ({
@@ -52,7 +46,7 @@ export async function seedRbac(): Promise<void> {
   invalidateRbacCache();
 }
 
-/* ------------------------------- Cache role ------------------------------ */
+
 
 const CACHE_TTL_MS = 30_000;
 let cache: { table: RoleTable; at: number } | null = null;
@@ -69,31 +63,21 @@ async function getRoleTable(): Promise<RoleTable> {
     parent: r.parent ?? null,
     permissions: r.permissions ?? [],
   }));
-  // DB trống (chưa seed) -> dùng mặc định trong code để không khoá toàn bộ hệ thống.
   const table = buildRoleTable(defs.length ? defs : DEFAULT_ROLES);
   cache = { table, at: Date.now() };
   return table;
 }
 
-/* ------------------------------ API kiểm quyền --------------------------- */
 
 export interface AuthContext {
-  /** Cuộc trò chuyện đã nạp (lean) */
   conv: any;
-  /** Role của user trong cuộc trò chuyện này */
   role: string;
   permissions: Set<string>;
   can: (permission: PermissionCode) => boolean;
-  /** Role của actor có CAO HƠN role của user `targetId` trong cùng cuộc trò chuyện không */
   outranks: (targetId: string) => boolean;
   roleOf: (userId: string) => string | null;
 }
 
-/**
- * "Policy handler" của hệ thống: nạp cuộc trò chuyện, xác định role của user,
- * và (nếu truyền `permission`) bắt buộc role đó có quyền tương ứng.
- * Ném ForbiddenError / NotFoundError nếu không đạt. Luôn kiểm ở SERVER.
- */
 export async function authorizeConversation(
   conversationId: string,
   userId: string,

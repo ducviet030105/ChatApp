@@ -1,8 +1,3 @@
-/**
- * Lõi RBAC thuần (không phụ thuộc DB) -> dễ viết unit test.
- * Gồm: tính quyền hiệu lực có kế thừa role, xác định role của user trong 1 cuộc trò chuyện,
- * và so sánh cấp bậc.
- */
 
 export interface RoleDef {
   name: string;
@@ -16,7 +11,6 @@ export function buildRoleTable(roles: RoleDef[]): RoleTable {
   return new Map(roles.map((r) => [r.name, r]));
 }
 
-/** Chuỗi role từ thấp đến cao tính theo cha: [role, parent, grandparent...] (chống vòng lặp). */
 function ancestry(table: RoleTable, roleName: string): RoleDef[] {
   const chain: RoleDef[] = [];
   const seen = new Set<string>();

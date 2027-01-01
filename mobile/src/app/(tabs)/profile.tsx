@@ -73,7 +73,6 @@ const ProfileTab = () => {
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="automatic"
     >
-  
       <View style={styles.header}>
         <View style={styles.avatarContainer}>
           <Avatar uri={currentUser?.avatar || null} size={112} />
@@ -101,7 +100,7 @@ const ProfileTab = () => {
           "notifications-outline",
           "Thông báo",
           "#A78BFA",
-          () => {},
+          () => router.push("/(main)/notificationSettingsScreen"),
           true,
         )}
       </View>
